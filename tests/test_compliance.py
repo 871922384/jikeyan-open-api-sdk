@@ -128,9 +128,9 @@ class ComplianceTest(unittest.TestCase):
                     bad.append(f"{path.relative_to(ROOT)}: {url}")
         self.assertEqual(bad, [], "\n" + "\n".join(bad))
 
-    def test_readme_states_phase_three_scale(self) -> None:
+    def test_readme_states_phase_four_scale(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        for token in ("300,000", "30,956", "27,063", "6,909,424", "107,102"):
+        for token in ("500,000", "15,000", "27,063", "11,955,464", "107,102"):
             self.assertIn(token, readme)
 
     def test_python_package_declares_zero_runtime_dependencies(self) -> None:

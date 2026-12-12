@@ -1,7 +1,7 @@
 {
   "name": "jikeyan-open-api-sdk",
-  "version": "1.0.0",
-  "description": "Zero-dependency ESM client and CLI for the Jikeyan zero-auth open research API: 300,000 OA papers, 30,956 MeSH descriptors, 27,063 OA journals and clinical calculators",
+  "version": "1.1.0",
+  "description": "Zero-dependency ESM client and CLI for the Jikeyan zero-auth open research API: 500,000 OA papers, 15,000 MeSH descriptors, 27,063 OA journals and clinical calculators",
   "type": "module",
   "main": "./index.mjs",
   "types": "./index.d.ts",

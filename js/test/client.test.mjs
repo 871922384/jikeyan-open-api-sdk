@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import {
+  DESIGN_QUERIES,
   JikeyanAPIError,
   JikeyanClient,
   buildMeshDesignUrl,
@@ -331,6 +332,13 @@ test("buildMeshDesignUrl returns eight locales and a pubmed link", () => {
 
 test("buildMeshDesignUrl rejects invalid input", () => {
   assert.throws(() => buildMeshDesignUrl("d003920-diabetes-mellitus", "case-series"), /design/);
+
+  for (const design of ["cross-sectional", "prediction-model"]) {
+    const phase4 = buildMeshDesignUrl("d003920-diabetes-mellitus", design);
+    assert.equal(phase4.design, design);
+    assert.ok(phase4.url.includes(`/design/${design}/`));
+    assert.ok(phase4.query.includes(DESIGN_QUERIES[design]));
+  }
   assert.throws(() => buildMeshDesignUrl("d003920-diabetes-mellitus", "rct", { lang: "it" }), /lang/);
   assert.throws(() => buildMeshDesignUrl("UPPER", "rct"), /lowercase/);
 });

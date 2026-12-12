@@ -6,7 +6,7 @@
 export const DEFAULT_BASE_URL = "https://global.jikeyan.cn";
 export const DEFAULT_TIMEOUT = 15000;
 export const USER_AGENT =
-  "jikeyan-open-api-sdk/1.0.0 (+https://github.com/871922384/jikeyan-open-api-sdk)";
+  "jikeyan-open-api-sdk/1.1.0 (+https://github.com/871922384/jikeyan-open-api-sdk)";
 
 export const MESH_LANGUAGES = Object.freeze(["zh", "en", "ja", "es", "de", "ko", "fr", "pt"]);
 
@@ -26,8 +26,10 @@ export const MESH_DESIGNS = Object.freeze([
   "meta-analysis",
   "cohort",
   "case-control",
+  "cross-sectional",
   "diagnostic",
   "survival",
+  "prediction-model",
 ]);
 
 export const DESIGN_QUERIES = Object.freeze({
@@ -38,10 +40,14 @@ export const DESIGN_QUERIES = Object.freeze({
     "Cohort Studies[MeSH Terms] OR cohort[tiab] OR longitudinal[tiab] OR prospective[tiab] OR retrospective[tiab]",
   "case-control":
     'Case-Control Studies[MeSH Terms] OR "case-control"[tiab] OR "odds ratio"[tiab] OR "matched controls"[tiab]',
+  "cross-sectional":
+    '"Cross-Sectional Studies"[MeSH Terms] OR "cross-sectional"[tiab] OR "prevalence study"[tiab] OR "cross-sectional study"[tiab]',
   diagnostic:
     '"Diagnostic Techniques and Procedures"[MeSH Terms] OR "Sensitivity and Specificity"[MeSH Terms] OR "diagnostic accuracy"[tiab] OR sensitivity[tiab] OR specificity[tiab]',
   survival:
     '"Survival Analysis"[MeSH Terms] OR "Kaplan-Meier"[tiab] OR "hazard ratio"[tiab] OR "proportional hazards"[tiab] OR survival[tiab]',
+  "prediction-model":
+    '"Models, Statistical"[MeSH Terms] OR "prediction model"[tiab] OR "clinical prediction rule"[tiab] OR "risk prediction"[tiab] OR "risk score"[tiab] OR nomogram[tiab]',
 });
 
 export class JikeyanError extends Error {

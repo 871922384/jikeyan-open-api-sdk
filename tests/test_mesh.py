@@ -46,8 +46,17 @@ class MeshDesignTest(unittest.TestCase):
     def test_locale_table_is_complete(self) -> None:
         self.assertEqual(set(MESH_LANGUAGES), set(LANGUAGE_PREFIXES))
         self.assertEqual(len(MESH_LANGUAGES), 8)
-        self.assertEqual(len(MESH_DESIGNS), 6)
+        self.assertEqual(len(MESH_DESIGNS), 8)
         self.assertEqual(set(MESH_DESIGNS), set(DESIGN_QUERIES))
+
+    def test_phase4_designs_are_supported(self) -> None:
+        for design in ("cross-sectional", "prediction-model"):
+            with self.subTest(design=design):
+                links = build_mesh_design_url(SLUG, design)
+                self.assertEqual(links.design, design)
+                self.assertIn(design, links.url)
+                self.assertIn(DESIGN_QUERIES[design], links.query)
+                self.assertTrue(links.query.startswith('("diabetes mellitus"[MeSH Terms])'))
 
     def test_pubmed_link_is_encoded(self) -> None:
         links = build_mesh_design_url(SLUG, "rct")

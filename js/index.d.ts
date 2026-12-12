@@ -5,8 +5,10 @@ export type MeshDesign =
   | "meta-analysis"
   | "cohort"
   | "case-control"
+  | "cross-sectional"
   | "diagnostic"
-  | "survival";
+  | "survival"
+  | "prediction-model";
 
 export const DEFAULT_BASE_URL: string;
 export const DEFAULT_TIMEOUT: number;

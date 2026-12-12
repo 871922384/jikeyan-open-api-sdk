@@ -23,14 +23,16 @@ LANGUAGE_PREFIXES: Mapping[str, str] = {
     "pt": "/pt",
 }
 
-#: The six study designs in the Phase 3 matrix.
+#: The eight study designs in the Phase 4 matrix.
 MESH_DESIGNS = (
     "rct",
     "meta-analysis",
     "cohort",
     "case-control",
+    "cross-sectional",
     "diagnostic",
     "survival",
+    "prediction-model",
 )
 
 #: Exact NLM Boolean fragments used by the site for each design.
@@ -51,6 +53,10 @@ DESIGN_QUERIES: Mapping[str, str] = {
         'Case-Control Studies[MeSH Terms] OR "case-control"[tiab] '
         'OR "odds ratio"[tiab] OR "matched controls"[tiab]'
     ),
+    "cross-sectional": (
+        '"Cross-Sectional Studies"[MeSH Terms] OR "cross-sectional"[tiab] '
+        'OR "prevalence study"[tiab] OR "cross-sectional study"[tiab]'
+    ),
     "diagnostic": (
         '"Diagnostic Techniques and Procedures"[MeSH Terms] '
         'OR "Sensitivity and Specificity"[MeSH Terms] '
@@ -59,6 +65,11 @@ DESIGN_QUERIES: Mapping[str, str] = {
     "survival": (
         '"Survival Analysis"[MeSH Terms] OR "Kaplan-Meier"[tiab] '
         'OR "hazard ratio"[tiab] OR "proportional hazards"[tiab] OR survival[tiab]'
+    ),
+    "prediction-model": (
+        '"Models, Statistical"[MeSH Terms] OR "prediction model"[tiab] '
+        'OR "clinical prediction rule"[tiab] OR "risk prediction"[tiab] '
+        'OR "risk score"[tiab] OR nomogram[tiab]'
     ),
 }
 
@@ -122,7 +133,8 @@ def build_mesh_design_url(
         MeSH descriptor slug, for example ``d003920-diabetes-mellitus``.
     design:
         One of ``rct``, ``meta-analysis``, ``cohort``, ``case-control``,
-        ``diagnostic`` or ``survival``.
+        ``cross-sectional``, ``diagnostic``, ``survival`` or
+        ``prediction-model``.
     lang:
         One of the eight locales; the returned ``url`` uses this locale.
     base_url:

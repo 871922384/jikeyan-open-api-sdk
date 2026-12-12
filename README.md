@@ -1,6 +1,6 @@
 # jikeyan-open-api-sdk
 
-**Zero-dependency Python and TypeScript/Node SDKs for the Jikeyan zero-auth open research API — 300,000 open-access papers, 30,956 MeSH descriptors, 27,063 OA journals and clinical calculators behind one small client.**
+**Zero-dependency Python and TypeScript/Node SDKs for the Jikeyan zero-auth open research API — 500,000 open-access papers, 15,000 MeSH descriptors, a 15,000 × 8 MeSH × design matrix, 40 countries of 2026–2028 shift calendars and clinical calculators behind one small client.**
 
 [![CI](https://github.com/871922384/jikeyan-open-api-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/871922384/jikeyan-open-api-sdk/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -49,12 +49,12 @@ key, account, cookie, telemetry or `.env` file is involved.
 
 | Surface | Records | Public entry point |
 | --- | ---: | --- |
-| Open-access biomedical papers | **300,000** | `https://global.jikeyan.cn/en/oa-papers/` |
-| NLM MeSH 2025 descriptors | **30,956** | `https://global.jikeyan.cn/en/mesh/` |
-| MeSH × study-design matrix | **5,000 × 6 designs × 8 locales** | `https://global.jikeyan.cn/en/mesh/` |
+| Open-access biomedical papers | **500,000** | `https://global.jikeyan.cn/en/oa-papers/` |
+| NLM MeSH 2025 descriptors | **15,000** | `https://global.jikeyan.cn/en/mesh/` |
+| MeSH × study-design matrix | **15,000 × 8 designs × 8 locales** | `https://global.jikeyan.cn/en/mesh/` |
 | Deduplicated DOAJ + OpenAlex OA journals | **27,063** | `https://global.jikeyan.cn/en/oa-directory/` |
-| Shift-schedule pages | **107,102** | `https://jipaiban.junshian.cn/en/shift-hub/` |
-| Indexable URLs across the four public domains | **6,909,424** | static 133,888 + dynamic Go SSR 6,775,536 |
+| Shift-schedule pages | **107,102** (40 countries, 2026–2028) | `https://jipaiban.junshian.cn/en/shift-hub/` |
+| Indexable URLs across the four public domains | **11,955,464** | static 133,888 + dynamic Go SSR 11,821,576 |
 
 The REST surface is described by its own OpenAPI 3.1 document at
 `https://global.jikeyan.cn/api/v1/openapi.json`. The API is zero-auth and
@@ -222,8 +222,9 @@ console.log(links.url, links.urls.zh, links.pubmed);
 ```
 
 Locales: `zh`, `en`, `ja`, `es`, `de`, `ko`, `fr`, `pt`.
-Designs: `rct`, `meta-analysis`, `cohort`, `case-control`, `diagnostic`,
-`survival`. The PubMed link is a convenience query derived from the slug; for
+Designs: `rct`, `meta-analysis`, `cohort`, `case-control`, `cross-sectional`,
+`diagnostic`, `survival`, `prediction-model`. The PubMed link is a convenience
+query derived from the slug; for
 the exact NLM query use `pubmed_query` from `search_mesh()`.
 
 ## Errors and timeouts
@@ -314,10 +315,10 @@ The package license is MIT. Upstream data keeps its own licenses.
 TypeScript/Node SDK，同时提供同名 CLI。直连
 `https://global.jikeyan.cn/api/v1/*`，无需 API Key、账号或 Cookie。
 
-- 覆盖 **300,000** 篇开放获取生物医学文献、**30,956** 条 NLM MeSH 2025
-  描述词、**5,000 × 6** 研究设计矩阵、**27,063** 本 DOAJ + OpenAlex
-  去重 OA 期刊和 **107,102** 条排班页；四域名线上可索引 URL 共
-  **6,909,424** 条。
+- 覆盖 **500,000** 篇开放获取生物医学文献、**15,000** 条 NLM MeSH 2025
+  描述词、**15,000 × 8** 研究设计矩阵、**27,063** 本 DOAJ + OpenAlex
+  去重 OA 期刊、**107,102** 条排班页与 **40 国 2026–2028** 倒班日历；
+  四域名线上可索引 URL 共 **11,955,464** 条（动态 11,821,576 + 静态 133,888）。
 - Python 仅用标准库（`urllib.request`），Node 使用原生 `fetch`；两边均为
   零运行时依赖，方法名一一对应。
 - 支持健康检查、OpenAPI、文献检索、BibTeX/RIS 下载、MeSH 检索、期刊

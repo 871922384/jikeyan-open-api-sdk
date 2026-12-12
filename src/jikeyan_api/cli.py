@@ -18,7 +18,7 @@ from .client import (
 )
 from .mesh import MESH_DESIGNS, MESH_LANGUAGES, build_mesh_design_url
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 
 def _parser() -> argparse.ArgumentParser:

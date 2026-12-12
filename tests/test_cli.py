@@ -135,7 +135,7 @@ class CLITest(unittest.TestCase):
         with redirect_stdout(out), self.assertRaises(SystemExit) as raised:
             main(["--version"])
         self.assertEqual(raised.exception.code, 0)
-        self.assertIn("jikeyan-api 1.0.0", out.getvalue())
+        self.assertIn("jikeyan-api 1.1.0", out.getvalue())
 
     def test_mesh_design_url_human(self) -> None:
         code, out, err = self.run_cli(
