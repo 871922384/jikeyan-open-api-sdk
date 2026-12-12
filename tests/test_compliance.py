@@ -77,6 +77,12 @@ ALLOWED_PATHS = (
     "/en/mesh/",
     "/en/oa-papers/",
     "/en/oa-directory/",
+    "/ja/oa-directory/",
+    "/es/oa-directory/",
+    "/de/oa-directory/",
+    "/ko/oa-directory/",
+    "/fr/oa-directory/",
+    "/pt/oa-directory/",
     "/ja/mesh/",
     "/es/mesh/",
     "/de/mesh/",
@@ -128,9 +134,9 @@ class ComplianceTest(unittest.TestCase):
                     bad.append(f"{path.relative_to(ROOT)}: {url}")
         self.assertEqual(bad, [], "\n" + "\n".join(bad))
 
-    def test_readme_states_phase_four_scale(self) -> None:
+    def test_readme_states_phase_five_scale(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        for token in ("500,000", "15,000", "27,063", "11,955,464", "107,102"):
+        for token in ("750,000", "30,956", "27,063", "20,431,056", "609,758"):
             self.assertIn(token, readme)
 
     def test_python_package_declares_zero_runtime_dependencies(self) -> None:

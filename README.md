@@ -1,6 +1,6 @@
 # jikeyan-open-api-sdk
 
-**Zero-dependency Python and TypeScript/Node SDKs for the Jikeyan zero-auth open research API — 500,000 open-access papers, 15,000 MeSH descriptors, a 15,000 × 8 MeSH × design matrix, 40 countries of 2026–2028 shift calendars and clinical calculators behind one small client.**
+**Zero-dependency Python and TypeScript/Node SDKs for the Jikeyan zero-auth open research API — 750,000 open-access papers, 30,956 MeSH descriptors, a 30,956 × 10 MeSH × design matrix, 27,063 × 2 OA journal kits, 609,758 shift pages, 20,431,056 indexable URLs and clinical calculators behind one small client.**
 
 [![CI](https://github.com/871922384/jikeyan-open-api-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/871922384/jikeyan-open-api-sdk/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -36,6 +36,7 @@ key, account, cookie, telemetry or `.env` file is involved.
 - [Endpoint reference](#endpoint-reference)
 - [Command line](#command-line)
 - [Eight-language MeSH × design links](#eight-language-mesh--design-links)
+- [OA journal kits and shift comparisons](#oa-journal-kits-and-shift-comparisons)
 - [Errors and timeouts](#errors-and-timeouts)
 - [Tests and CI](#tests-and-ci)
 - [Ecosystem](#ecosystem)
@@ -49,12 +50,13 @@ key, account, cookie, telemetry or `.env` file is involved.
 
 | Surface | Records | Public entry point |
 | --- | ---: | --- |
-| Open-access biomedical papers | **500,000** | `https://global.jikeyan.cn/en/oa-papers/` |
-| NLM MeSH 2025 descriptors | **15,000** | `https://global.jikeyan.cn/en/mesh/` |
-| MeSH × study-design matrix | **15,000 × 8 designs × 8 locales** | `https://global.jikeyan.cn/en/mesh/` |
+| Open-access biomedical papers | **750,000** | `https://global.jikeyan.cn/en/oa-papers/` |
+| NLM MeSH descriptors | **30,956** | `https://global.jikeyan.cn/en/mesh/` |
+| MeSH × study-design matrix | **30,956 × 10 designs × 8 locales** | `https://global.jikeyan.cn/en/mesh/` |
 | Deduplicated DOAJ + OpenAlex OA journals | **27,063** | `https://global.jikeyan.cn/en/oa-directory/` |
-| Shift-schedule pages | **107,102** (40 countries, 2026–2028) | `https://jipaiban.junshian.cn/en/shift-hub/` |
-| Indexable URLs across the four public domains | **11,955,464** | static 133,888 + dynamic Go SSR 11,821,576 |
+| OA journal kits | **27,063 × 2** (checklist + submission kit) | `https://global.jikeyan.cn/en/oa-directory/` |
+| Shift-schedule pages | **609,758** (40 countries, 2026–2028) | `https://jipaiban.junshian.cn/en/shift-hub/` |
+| Indexable URLs across the four public domains | **20,431,056** | static 133,888 + dynamic Go SSR 20,297,168 |
 
 The REST surface is described by its own OpenAPI 3.1 document at
 `https://global.jikeyan.cn/api/v1/openapi.json`. The API is zero-auth and
@@ -222,10 +224,40 @@ console.log(links.url, links.urls.zh, links.pubmed);
 ```
 
 Locales: `zh`, `en`, `ja`, `es`, `de`, `ko`, `fr`, `pt`.
-Designs: `rct`, `meta-analysis`, `cohort`, `case-control`, `cross-sectional`,
-`diagnostic`, `survival`, `prediction-model`. The PubMed link is a convenience
-query derived from the slug; for
-the exact NLM query use `pubmed_query` from `search_mesh()`.
+Designs: `rct`, `meta-analysis`, `systematic-review`, `cohort`,
+`case-control`, `cross-sectional`, `diagnostic`, `survival`,
+`prediction-model`, `case-report`. The PubMed link is a convenience query
+derived from the slug; for the exact NLM query use `pubmed_query` from
+`search_mesh()`.
+
+## OA journal kits and shift comparisons
+
+Two more offline helpers cover the journal-kit pages and the shift comparison
+matrix. Both return all eight locales and need no HTTP request.
+
+```python
+from jikeyan_api import build_oa_journal_kit_url, build_shift_compare_url
+
+kit = build_oa_journal_kit_url("synthetic-open-journal", "checklist", "en")
+print(kit.url)
+# https://global.jikeyan.cn/en/oa-directory/synthetic-open-journal/checklist/
+
+comparison = build_shift_compare_url(
+    "two_shift_12h_2on2off", "three_shift_8h", year=2027, lang="en"
+)
+print(comparison.url)
+# https://jipaiban.junshian.cn/en/shift-hub/compare/two_shift_12h_2on2off-vs-three_shift_8h/2027/
+```
+
+```js
+import { buildOaJournalKitUrl, buildShiftCompareUrl } from "jikeyan-open-api-sdk";
+
+const kit = buildOaJournalKitUrl("synthetic-open-journal", "submission-kit", { lang: "de" });
+const compared = buildShiftCompareUrl("two_shift_12h_2on2off", "three_shift_8h", { year: 2027 });
+```
+
+`kit` accepts `checklist` or `submission-kit`. Shift patterns use the public
+`[a-z0-9_]` slugs and the year must be 2026, 2027 or 2028.
 
 ## Errors and timeouts
 
@@ -272,7 +304,8 @@ python3 -m unittest discover -s tests -v
 
 The Python suite covers every endpoint, URL encoding, local validation, error
 status propagation, CLI output and exit codes, the eight-language link builder,
-repository red lines and the public URL allowlist. The Node suite mirrors the
+the journal-kit and shift-comparison builders, repository red lines and the
+public URL allowlist. The Node suite mirrors the
 same behaviour with `node:test`.
 
 CI runs Python 3.10–3.13 and Node.js 20/22, then builds a wheel and
@@ -315,10 +348,11 @@ The package license is MIT. Upstream data keeps its own licenses.
 TypeScript/Node SDK，同时提供同名 CLI。直连
 `https://global.jikeyan.cn/api/v1/*`，无需 API Key、账号或 Cookie。
 
-- 覆盖 **500,000** 篇开放获取生物医学文献、**15,000** 条 NLM MeSH 2025
-  描述词、**15,000 × 8** 研究设计矩阵、**27,063** 本 DOAJ + OpenAlex
-  去重 OA 期刊、**107,102** 条排班页与 **40 国 2026–2028** 倒班日历；
-  四域名线上可索引 URL 共 **11,955,464** 条（动态 11,821,576 + 静态 133,888）。
+- 覆盖 **750,000** 篇开放获取生物医学文献、**30,956** 条 NLM MeSH
+  描述词、**30,956 × 10** 研究设计矩阵、**27,063** 本 DOAJ + OpenAlex
+  去重 OA 期刊及其 **27,063 × 2** 期刊套件、**609,758** 条排班页与
+  **40 国 2026–2028** 倒班日历；四域名线上可索引 URL 共
+  **20,431,056** 条（动态 20,297,168 + 静态 133,888）。
 - Python 仅用标准库（`urllib.request`），Node 使用原生 `fetch`；两边均为
   零运行时依赖，方法名一一对应。
 - 支持健康检查、OpenAPI、文献检索、BibTeX/RIS 下载、MeSH 检索、期刊

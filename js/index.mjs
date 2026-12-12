@@ -4,9 +4,10 @@
  */
 
 export const DEFAULT_BASE_URL = "https://global.jikeyan.cn";
+export const DEFAULT_SHIFT_BASE_URL = "https://jipaiban.junshian.cn";
 export const DEFAULT_TIMEOUT = 15000;
 export const USER_AGENT =
-  "jikeyan-open-api-sdk/1.1.0 (+https://github.com/871922384/jikeyan-open-api-sdk)";
+  "jikeyan-open-api-sdk/1.2.0 (+https://github.com/871922384/jikeyan-open-api-sdk)";
 
 export const MESH_LANGUAGES = Object.freeze(["zh", "en", "ja", "es", "de", "ko", "fr", "pt"]);
 
@@ -24,18 +25,24 @@ export const LANGUAGE_PREFIXES = Object.freeze({
 export const MESH_DESIGNS = Object.freeze([
   "rct",
   "meta-analysis",
+  "systematic-review",
   "cohort",
   "case-control",
   "cross-sectional",
   "diagnostic",
   "survival",
   "prediction-model",
+  "case-report",
 ]);
+
+export const OA_JOURNAL_KITS = Object.freeze(["checklist", "submission-kit"]);
 
 export const DESIGN_QUERIES = Object.freeze({
   rct: 'Randomized Controlled Trial[ptyp] OR "randomized controlled trial"[tiab] OR randomised[tiab] OR "random allocation"[tiab] OR placebo[tiab]',
   "meta-analysis":
     'Meta-Analysis[ptyp] OR Systematic Review[ptyp] OR "meta-analysis"[tiab] OR "systematic review"[tiab]',
+  "systematic-review":
+    '"Systematic Review"[ptyp] OR "systematic review"[tiab] OR "systematic reviews as topic"[MeSH Terms] OR PRISMA[tiab] OR "scoping review"[tiab]',
   cohort:
     "Cohort Studies[MeSH Terms] OR cohort[tiab] OR longitudinal[tiab] OR prospective[tiab] OR retrospective[tiab]",
   "case-control":
@@ -48,6 +55,8 @@ export const DESIGN_QUERIES = Object.freeze({
     '"Survival Analysis"[MeSH Terms] OR "Kaplan-Meier"[tiab] OR "hazard ratio"[tiab] OR "proportional hazards"[tiab] OR survival[tiab]',
   "prediction-model":
     '"Models, Statistical"[MeSH Terms] OR "prediction model"[tiab] OR "clinical prediction rule"[tiab] OR "risk prediction"[tiab] OR "risk score"[tiab] OR nomogram[tiab]',
+  "case-report":
+    '"Case Reports"[ptyp] OR "case report"[tiab] OR "case series"[tiab] OR "case reports as topic"[MeSH Terms]',
 });
 
 export class JikeyanError extends Error {
@@ -335,4 +344,70 @@ export function buildMeshDesignUrl(slug, design, { lang = "en", baseUrl = DEFAUL
     pubmed: `https://pubmed.ncbi.nlm.nih.gov/?term=${encodeURIComponent(query)}`,
     query,
   };
+}
+
+/**
+ * Build canonical links for one OA journal checklist or submission kit.
+ *
+ * @param {string} slug OA journal slug.
+ * @param {"checklist"|"submission-kit"} [kit]
+ * @param {{lang?: string, baseUrl?: string}} [options]
+ * @returns {{slug: string, kit: string, lang: string, url: string, urls: Record<string, string>}}
+ */
+export function buildOaJournalKitUrl(
+  slug,
+  kit = "checklist",
+  { lang = "en", baseUrl = DEFAULT_BASE_URL } = {},
+) {
+  const slugValue = checkSlug(slug);
+  if (!OA_JOURNAL_KITS.includes(kit)) {
+    throw new Error(`kit must be one of: ${OA_JOURNAL_KITS.join(", ")}`);
+  }
+  if (!MESH_LANGUAGES.includes(lang)) {
+    throw new Error(`lang must be one of: ${MESH_LANGUAGES.join(", ")}`);
+  }
+  const origin = baseUrl.replace(/\/+$/, "");
+  const urls = {};
+  for (const code of MESH_LANGUAGES) {
+    urls[code] = `${origin}${LANGUAGE_PREFIXES[code]}/oa-directory/${slugValue}/${kit}/`;
+  }
+  return { slug: slugValue, kit, lang, url: urls[lang], urls };
+}
+
+function checkPattern(value) {
+  const pattern = String(value ?? "").trim().toLowerCase();
+  if (!/^[a-z0-9_]{1,80}$/.test(pattern)) {
+    throw new Error("pattern may contain only lowercase letters, digits and underscores");
+  }
+  return pattern;
+}
+
+/**
+ * Build canonical links for one two-pattern shift comparison page.
+ *
+ * @param {string} pattern1
+ * @param {string} pattern2
+ * @param {{year?: number, lang?: string, baseUrl?: string}} [options]
+ * @returns {{pattern1: string, pattern2: string, year: number, lang: string, url: string, urls: Record<string, string>}}
+ */
+export function buildShiftCompareUrl(
+  pattern1,
+  pattern2,
+  { year = 2027, lang = "en", baseUrl = DEFAULT_SHIFT_BASE_URL } = {},
+) {
+  const first = checkPattern(pattern1);
+  const second = checkPattern(pattern2);
+  if (first === second) throw new Error("pattern1 and pattern2 must differ");
+  if (!Number.isInteger(year) || year < 2026 || year > 2028) {
+    throw new Error("year must be 2026, 2027 or 2028");
+  }
+  if (!MESH_LANGUAGES.includes(lang)) {
+    throw new Error(`lang must be one of: ${MESH_LANGUAGES.join(", ")}`);
+  }
+  const origin = baseUrl.replace(/\/+$/, "");
+  const urls = {};
+  for (const code of MESH_LANGUAGES) {
+    urls[code] = `${origin}${LANGUAGE_PREFIXES[code]}/shift-hub/compare/${first}-vs-${second}/${year}/`;
+  }
+  return { pattern1: first, pattern2: second, year, lang, url: urls[lang], urls };
 }

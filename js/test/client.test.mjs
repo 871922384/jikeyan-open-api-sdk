@@ -10,6 +10,8 @@ import {
   JikeyanAPIError,
   JikeyanClient,
   buildMeshDesignUrl,
+  buildOaJournalKitUrl,
+  buildShiftCompareUrl,
 } from "../index.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -333,7 +335,7 @@ test("buildMeshDesignUrl returns eight locales and a pubmed link", () => {
 test("buildMeshDesignUrl rejects invalid input", () => {
   assert.throws(() => buildMeshDesignUrl("d003920-diabetes-mellitus", "case-series"), /design/);
 
-  for (const design of ["cross-sectional", "prediction-model"]) {
+  for (const design of ["cross-sectional", "prediction-model", "systematic-review", "case-report"]) {
     const phase4 = buildMeshDesignUrl("d003920-diabetes-mellitus", design);
     assert.equal(phase4.design, design);
     assert.ok(phase4.url.includes(`/design/${design}/`));
@@ -359,4 +361,37 @@ test("CLI invalid limit exits two", async () => {
   const result = await runCli(["--base-url", baseUrl, "papers", "cancer", "--limit", "0"]);
   assert.equal(result.status, 2);
   assert.match(result.stderr, /limit/);
+});
+
+
+test("buildOaJournalKitUrl returns eight locales", () => {
+  const links = buildOaJournalKitUrl("synthetic-open-journal");
+  assert.equal(links.url, "https://global.jikeyan.cn/en/oa-directory/synthetic-open-journal/checklist/");
+  assert.equal(links.urls.zh, "https://global.jikeyan.cn/oa-directory/synthetic-open-journal/checklist/");
+  assert.equal(Object.keys(links.urls).length, 8);
+
+  const kit = buildOaJournalKitUrl("synthetic-open-journal", "submission-kit", { lang: "de" });
+  assert.equal(kit.url, "https://global.jikeyan.cn/de/oa-directory/synthetic-open-journal/submission-kit/");
+});
+
+test("buildOaJournalKitUrl rejects invalid input", () => {
+  assert.throws(() => buildOaJournalKitUrl("synthetic-open-journal", "poster"), /kit/);
+  assert.throws(() => buildOaJournalKitUrl("UPPER"), /slug/);
+  assert.throws(() => buildOaJournalKitUrl("synthetic-open-journal", "checklist", { lang: "it" }), /lang/);
+});
+
+test("buildShiftCompareUrl returns eight locales", () => {
+  const links = buildShiftCompareUrl("two_shift_12h_2on2off", "three_shift_8h");
+  assert.equal(
+    links.url,
+    "https://jipaiban.junshian.cn/en/shift-hub/compare/two_shift_12h_2on2off-vs-three_shift_8h/2027/",
+  );
+  assert.equal(Object.keys(links.urls).length, 8);
+  assert.equal(links.urls.zh, "https://jipaiban.junshian.cn/shift-hub/compare/two_shift_12h_2on2off-vs-three_shift_8h/2027/");
+});
+
+test("buildShiftCompareUrl rejects invalid input", () => {
+  assert.throws(() => buildShiftCompareUrl("a", "a"), /differ/);
+  assert.throws(() => buildShiftCompareUrl("a", "b", { year: 2029 }), /year/);
+  assert.throws(() => buildShiftCompareUrl("Two Shift", "b"), /pattern/);
 });

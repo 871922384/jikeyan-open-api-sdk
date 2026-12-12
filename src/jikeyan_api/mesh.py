@@ -1,4 +1,4 @@
-"""Offline helpers for the eight-language MeSH x study-design matrix."""
+"""Offline helpers for the eight-language MeSH x ten-design matrix."""
 
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ from .client import DEFAULT_BASE_URL
 
 #: The eight public UI locales, in the order used by the site.
 MESH_LANGUAGES = ("zh", "en", "ja", "es", "de", "ko", "fr", "pt")
+
+#: Public surface for the shift-hub comparison pages.
+DEFAULT_SHIFT_BASE_URL = "https://jipaiban.junshian.cn"
 
 #: URL prefix for each locale. Chinese is the unprefixed default locale.
 LANGUAGE_PREFIXES: Mapping[str, str] = {
@@ -23,16 +26,18 @@ LANGUAGE_PREFIXES: Mapping[str, str] = {
     "pt": "/pt",
 }
 
-#: The eight study designs in the Phase 4 matrix.
+#: The ten study designs in the Phase 5 matrix.
 MESH_DESIGNS = (
     "rct",
     "meta-analysis",
+    "systematic-review",
     "cohort",
     "case-control",
     "cross-sectional",
     "diagnostic",
     "survival",
     "prediction-model",
+    "case-report",
 )
 
 #: Exact NLM Boolean fragments used by the site for each design.
@@ -44,6 +49,11 @@ DESIGN_QUERIES: Mapping[str, str] = {
     "meta-analysis": (
         'Meta-Analysis[ptyp] OR Systematic Review[ptyp] OR "meta-analysis"[tiab] '
         'OR "systematic review"[tiab]'
+    ),
+    "systematic-review": (
+        '"Systematic Review"[ptyp] OR "systematic review"[tiab] '
+        'OR "systematic reviews as topic"[MeSH Terms] OR PRISMA[tiab] '
+        'OR "scoping review"[tiab]'
     ),
     "cohort": (
         "Cohort Studies[MeSH Terms] OR cohort[tiab] OR longitudinal[tiab] "
@@ -70,6 +80,10 @@ DESIGN_QUERIES: Mapping[str, str] = {
         '"Models, Statistical"[MeSH Terms] OR "prediction model"[tiab] '
         'OR "clinical prediction rule"[tiab] OR "risk prediction"[tiab] '
         'OR "risk score"[tiab] OR nomogram[tiab]'
+    ),
+    "case-report": (
+        '"Case Reports"[ptyp] OR "case report"[tiab] OR "case series"[tiab] '
+        'OR "case reports as topic"[MeSH Terms]'
     ),
 }
 
@@ -132,9 +146,9 @@ def build_mesh_design_url(
     slug:
         MeSH descriptor slug, for example ``d003920-diabetes-mellitus``.
     design:
-        One of ``rct``, ``meta-analysis``, ``cohort``, ``case-control``,
-        ``cross-sectional``, ``diagnostic``, ``survival`` or
-        ``prediction-model``.
+        One of ``rct``, ``meta-analysis``, ``systematic-review``, ``cohort``,
+        ``case-control``, ``cross-sectional``, ``diagnostic``, ``survival``,
+        ``prediction-model`` or ``case-report``.
     lang:
         One of the eight locales; the returned ``url`` uses this locale.
     base_url:
@@ -165,4 +179,121 @@ def build_mesh_design_url(
         pubmed="https://pubmed.ncbi.nlm.nih.gov/?term="
         + urllib.parse.quote(query, safe=""),
         query=query,
+    )
+
+
+#: OA journal page kits published by the site.
+OA_JOURNAL_KITS = ("checklist", "submission-kit")
+
+
+@dataclass(frozen=True)
+class OaJournalKitLinks:
+    """Resolved links for one OA journal checklist or submission kit."""
+
+    slug: str
+    kit: str
+    lang: str
+    url: str
+    urls: Mapping[str, str]
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "slug": self.slug,
+            "kit": self.kit,
+            "lang": self.lang,
+            "url": self.url,
+            "urls": dict(self.urls),
+        }
+
+
+def build_oa_journal_kit_url(
+    slug: str,
+    kit: str = "checklist",
+    lang: str = "en",
+    *,
+    base_url: str = DEFAULT_BASE_URL,
+) -> OaJournalKitLinks:
+    """Build canonical links for one OA journal kit in all eight locales.
+
+    ``kit`` is ``checklist`` or ``submission-kit``.
+    """
+    slug_value = _validate_slug(slug)
+    if kit not in OA_JOURNAL_KITS:
+        raise ValueError("kit must be one of: " + ", ".join(OA_JOURNAL_KITS))
+    if lang not in LANGUAGE_PREFIXES:
+        raise ValueError("lang must be one of: " + ", ".join(MESH_LANGUAGES))
+    origin = base_url.rstrip("/")
+    urls = {
+        code: f"{origin}{prefix}/oa-directory/{slug_value}/{kit}/"
+        for code, prefix in LANGUAGE_PREFIXES.items()
+    }
+    return OaJournalKitLinks(
+        slug=slug_value,
+        kit=kit,
+        lang=lang,
+        url=urls[lang],
+        urls=urls,
+    )
+
+
+@dataclass(frozen=True)
+class ShiftCompareLinks:
+    """Resolved links for one two-pattern shift comparison page."""
+
+    pattern1: str
+    pattern2: str
+    year: int
+    lang: str
+    url: str
+    urls: Mapping[str, str]
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "pattern1": self.pattern1,
+            "pattern2": self.pattern2,
+            "year": self.year,
+            "lang": self.lang,
+            "url": self.url,
+            "urls": dict(self.urls),
+        }
+
+
+def _validate_pattern(value: str) -> str:
+    pattern = value.strip().lower()
+    if not pattern or len(pattern) > 80:
+        raise ValueError("pattern must be a non-empty shift-pattern slug")
+    if not all(char.islower() or char.isdigit() or char == "_" for char in pattern):
+        raise ValueError("pattern may contain only lowercase letters, digits and underscores")
+    return pattern
+
+
+def build_shift_compare_url(
+    pattern1: str,
+    pattern2: str,
+    year: int = 2027,
+    lang: str = "en",
+    *,
+    base_url: str = DEFAULT_SHIFT_BASE_URL,
+) -> ShiftCompareLinks:
+    """Build canonical links for a two-pattern shift comparison page."""
+    first = _validate_pattern(pattern1)
+    second = _validate_pattern(pattern2)
+    if first == second:
+        raise ValueError("pattern1 and pattern2 must differ")
+    if not isinstance(year, int) or isinstance(year, bool) or not 2026 <= year <= 2028:
+        raise ValueError("year must be 2026, 2027 or 2028")
+    if lang not in LANGUAGE_PREFIXES:
+        raise ValueError("lang must be one of: " + ", ".join(MESH_LANGUAGES))
+    origin = base_url.rstrip("/")
+    urls = {
+        code: f"{origin}{prefix}/shift-hub/compare/{first}-vs-{second}/{year}/"
+        for code, prefix in LANGUAGE_PREFIXES.items()
+    }
+    return ShiftCompareLinks(
+        pattern1=first,
+        pattern2=second,
+        year=year,
+        lang=lang,
+        url=urls[lang],
+        urls=urls,
     )

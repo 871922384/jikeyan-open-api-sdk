@@ -3,20 +3,26 @@ export type MeshLanguage = "zh" | "en" | "ja" | "es" | "de" | "ko" | "fr" | "pt"
 export type MeshDesign =
   | "rct"
   | "meta-analysis"
+  | "systematic-review"
   | "cohort"
   | "case-control"
   | "cross-sectional"
   | "diagnostic"
   | "survival"
-  | "prediction-model";
+  | "prediction-model"
+  | "case-report";
+
+export type OaJournalKit = "checklist" | "submission-kit";
 
 export const DEFAULT_BASE_URL: string;
+export const DEFAULT_SHIFT_BASE_URL: string;
 export const DEFAULT_TIMEOUT: number;
 export const USER_AGENT: string;
 export const MESH_LANGUAGES: readonly MeshLanguage[];
 export const LANGUAGE_PREFIXES: Readonly<Record<MeshLanguage, string>>;
 export const MESH_DESIGNS: readonly MeshDesign[];
 export const DESIGN_QUERIES: Readonly<Record<MeshDesign, string>>;
+export const OA_JOURNAL_KITS: readonly OaJournalKit[];
 
 export interface JikeyanClientOptions {
   baseUrl?: string;
@@ -202,6 +208,23 @@ export interface MeshDesignLinks {
   query: string;
 }
 
+export interface OaJournalKitLinks {
+  slug: string;
+  kit: OaJournalKit;
+  lang: MeshLanguage;
+  url: string;
+  urls: Record<MeshLanguage, string>;
+}
+
+export interface ShiftCompareLinks {
+  pattern1: string;
+  pattern2: string;
+  year: number;
+  lang: MeshLanguage;
+  url: string;
+  urls: Record<MeshLanguage, string>;
+}
+
 export interface PaperSearchOptions {
   q?: string;
   limit?: number;
@@ -263,3 +286,15 @@ export function buildMeshDesignUrl(
   design: MeshDesign,
   options?: { lang?: MeshLanguage; baseUrl?: string },
 ): MeshDesignLinks;
+
+export function buildOaJournalKitUrl(
+  slug: string,
+  kit?: OaJournalKit,
+  options?: { lang?: MeshLanguage; baseUrl?: string },
+): OaJournalKitLinks;
+
+export function buildShiftCompareUrl(
+  pattern1: string,
+  pattern2: string,
+  options?: { year?: number; lang?: MeshLanguage; baseUrl?: string },
+): ShiftCompareLinks;
