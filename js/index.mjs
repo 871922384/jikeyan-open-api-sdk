@@ -1,0 +1,332 @@
+/**
+ * Zero-dependency ESM client for the Jikeyan zero-auth public research API.
+ * Requires Node.js 20 or newer (native fetch).
+ */
+
+export const DEFAULT_BASE_URL = "https://global.jikeyan.cn";
+export const DEFAULT_TIMEOUT = 15000;
+export const USER_AGENT =
+  "jikeyan-open-api-sdk/1.0.0 (+https://github.com/871922384/jikeyan-open-api-sdk)";
+
+export const MESH_LANGUAGES = Object.freeze(["zh", "en", "ja", "es", "de", "ko", "fr", "pt"]);
+
+export const LANGUAGE_PREFIXES = Object.freeze({
+  zh: "",
+  en: "/en",
+  ja: "/ja",
+  es: "/es",
+  de: "/de",
+  ko: "/ko",
+  fr: "/fr",
+  pt: "/pt",
+});
+
+export const MESH_DESIGNS = Object.freeze([
+  "rct",
+  "meta-analysis",
+  "cohort",
+  "case-control",
+  "diagnostic",
+  "survival",
+]);
+
+export const DESIGN_QUERIES = Object.freeze({
+  rct: 'Randomized Controlled Trial[ptyp] OR "randomized controlled trial"[tiab] OR randomised[tiab] OR "random allocation"[tiab] OR placebo[tiab]',
+  "meta-analysis":
+    'Meta-Analysis[ptyp] OR Systematic Review[ptyp] OR "meta-analysis"[tiab] OR "systematic review"[tiab]',
+  cohort:
+    "Cohort Studies[MeSH Terms] OR cohort[tiab] OR longitudinal[tiab] OR prospective[tiab] OR retrospective[tiab]",
+  "case-control":
+    'Case-Control Studies[MeSH Terms] OR "case-control"[tiab] OR "odds ratio"[tiab] OR "matched controls"[tiab]',
+  diagnostic:
+    '"Diagnostic Techniques and Procedures"[MeSH Terms] OR "Sensitivity and Specificity"[MeSH Terms] OR "diagnostic accuracy"[tiab] OR sensitivity[tiab] OR specificity[tiab]',
+  survival:
+    '"Survival Analysis"[MeSH Terms] OR "Kaplan-Meier"[tiab] OR "hazard ratio"[tiab] OR "proportional hazards"[tiab] OR survival[tiab]',
+});
+
+export class JikeyanError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "JikeyanError";
+  }
+}
+
+export class JikeyanAPIError extends JikeyanError {
+  constructor(status, message, { path, payload } = {}) {
+    super(`${status == null ? "" : `HTTP ${status}: `}${message}`);
+    this.name = "JikeyanAPIError";
+    this.status = status ?? null;
+    this.detail = message;
+    this.path = path ?? null;
+    this.payload = payload ?? null;
+  }
+}
+
+export class JikeyanConnectionError extends JikeyanError {
+  constructor(message) {
+    super(message);
+    this.name = "JikeyanConnectionError";
+  }
+}
+
+function cleanParams(params) {
+  const out = {};
+  for (const [key, value] of Object.entries(params ?? {})) {
+    if (value === undefined || value === null) continue;
+    out[key] = typeof value === "boolean" ? (value ? "true" : "false") : String(value);
+  }
+  return out;
+}
+
+function checkLimit(limit) {
+  if (!Number.isInteger(limit)) throw new Error("limit must be an integer");
+  if (limit < 1 || limit > 100) throw new Error("limit must be between 1 and 100");
+  return limit;
+}
+
+function checkSlug(slug) {
+  const value = String(slug ?? "").trim();
+  if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(value) || value.endsWith("-")) {
+    throw new Error("slug may contain only lowercase letters, digits and hyphens");
+  }
+  return value;
+}
+
+function checkNumber(value, name, minimum, maximum) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${name} must be a number`);
+  }
+  if (minimum !== undefined && value < minimum) throw new Error(`${name} must be >= ${minimum}`);
+  if (maximum !== undefined && value > maximum) throw new Error(`${name} must be <= ${maximum}`);
+  return value;
+}
+
+function checkInteger(value, name, minimum) {
+  if (!Number.isInteger(value)) throw new Error(`${name} must be an integer`);
+  if (minimum !== undefined && value < minimum) throw new Error(`${name} must be >= ${minimum}`);
+  return value;
+}
+
+function requireFields(params, names) {
+  const missing = names.filter((name) => params[name] === undefined || params[name] === null);
+  if (missing.length > 0) {
+    throw new Error(`missing required parameter(s): ${missing.join(", ")}`);
+  }
+}
+
+export class JikeyanClient {
+  /**
+   * @param {{baseUrl?: string, timeout?: number, userAgent?: string, fetchImpl?: typeof fetch}} [options]
+   */
+  constructor(options = {}) {
+    const {
+      baseUrl = DEFAULT_BASE_URL,
+      timeout = DEFAULT_TIMEOUT,
+      userAgent = USER_AGENT,
+      fetchImpl = globalThis.fetch,
+    } = options;
+    if (!/^https?:\/\//.test(baseUrl)) {
+      throw new Error("baseUrl must start with http:// or https://");
+    }
+    if (!(timeout > 0)) throw new Error("timeout must be positive");
+    if (typeof fetchImpl !== "function") {
+      throw new JikeyanError("global fetch is unavailable; pass options.fetchImpl");
+    }
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.timeout = Number(timeout);
+    this.userAgent = userAgent;
+    this.fetchImpl = fetchImpl;
+  }
+
+  async request(path, params = {}, { accept = "application/json" } = {}) {
+    const url = new URL(this.baseUrl + path);
+    for (const [key, value] of Object.entries(cleanParams(params))) {
+      url.searchParams.set(key, value);
+    }
+    let response;
+    try {
+      response = await this.fetchImpl(url, {
+        headers: { Accept: accept, "User-Agent": this.userAgent },
+        signal: AbortSignal.timeout(this.timeout),
+      });
+    } catch (error) {
+      throw new JikeyanConnectionError(`cannot reach ${this.baseUrl}: ${error.message}`);
+    }
+    const body = await response.text();
+    if (!response.ok) {
+      let payload = null;
+      try {
+        payload = JSON.parse(body);
+      } catch {
+        payload = null;
+      }
+      const message =
+        payload && typeof payload === "object"
+          ? String(payload.error ?? payload.message ?? body.slice(0, 300))
+          : body.slice(0, 300) || response.statusText;
+      throw new JikeyanAPIError(response.status, message, { path, payload });
+    }
+    return body;
+  }
+
+  async requestJson(path, params = {}) {
+    const body = await this.request(path, params);
+    let payload;
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      throw new JikeyanAPIError(null, "response is not valid JSON", { path, payload: body });
+    }
+    if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new JikeyanAPIError(null, "response JSON is not an object", { path, payload });
+    }
+    return payload;
+  }
+
+  health() {
+    return this.requestJson("/api/v1/health");
+  }
+
+  openapi() {
+    return this.requestJson("/api/v1/openapi.json");
+  }
+
+  searchOaPapers({ q, limit = 20, year } = {}) {
+    const query = String(q ?? "").trim();
+    if (year !== undefined) {
+      checkInteger(year, "year");
+      if (year < 1990 || year > 2027) throw new Error("year must be between 1990 and 2027");
+    }
+    if (!query && year === undefined) throw new Error("q or year is required");
+    return this.requestJson("/api/v1/oa-papers/search", {
+      q: query || undefined,
+      year,
+      limit: checkLimit(limit),
+    });
+  }
+
+  paperBibtex(slug) {
+    return this.request(`/api/v1/oa-papers/${encodeURIComponent(checkSlug(slug))}.bib`, {}, {
+      accept: "application/x-bibtex, text/plain;q=0.9",
+    });
+  }
+
+  paperRis(slug) {
+    return this.request(`/api/v1/oa-papers/${encodeURIComponent(checkSlug(slug))}.ris`, {}, {
+      accept: "application/x-research-info-systems, text/plain;q=0.9",
+    });
+  }
+
+  searchMesh({ q, limit = 20 } = {}) {
+    const query = String(q ?? "").trim();
+    if (!query) throw new Error("q is required");
+    return this.requestJson("/api/v1/mesh/search", { q: query, limit: checkLimit(limit) });
+  }
+
+  searchOaJournals({ q, limit = 20, country, noApc = false } = {}) {
+    const query = String(q ?? "").trim();
+    const countryValue = String(country ?? "").trim();
+    if (!query && !countryValue && !noApc) throw new Error("q, country or noApc is required");
+    return this.requestJson("/api/v1/oa-journals/search", {
+      q: query || undefined,
+      country: countryValue || undefined,
+      no_apc: Boolean(noApc),
+      limit: checkLimit(limit),
+    });
+  }
+
+  sampleSize(params = {}) {
+    const type = params.type;
+    if (!["two_means", "two_proportions", "schoenfeld"].includes(type)) {
+      throw new Error("type must be two_means, two_proportions or schoenfeld");
+    }
+    const required = {
+      two_means: ["delta", "sd"],
+      two_proportions: ["p1", "p2"],
+      schoenfeld: ["hr"],
+    }[type];
+    requireFields(params, required);
+    const values = { ...params };
+    for (const name of ["alpha", "power"]) {
+      if (values[name] !== undefined) {
+        values[name] = checkNumber(values[name], name, 0.0001, 0.9999);
+      }
+    }
+    if (values.ratio !== undefined) values.ratio = checkNumber(values.ratio, "ratio", 0.01, 100);
+    if (values.dropout !== undefined) values.dropout = checkNumber(values.dropout, "dropout", 0, 0.9);
+    return this.requestJson("/api/v1/calculators/sample-size", values);
+  }
+
+  table2x2(params = {}) {
+    requireFields(params, ["tp", "fp", "fn", "tn"]);
+    const values = {
+      tp: checkInteger(params.tp, "tp", 0),
+      fp: checkInteger(params.fp, "fp", 0),
+      fn: checkInteger(params.fn, "fn", 0),
+      tn: checkInteger(params.tn, "tn", 0),
+    };
+    if (values.tp + values.fp + values.fn + values.tn === 0) {
+      throw new Error("the 2x2 table must contain at least one observation");
+    }
+    return this.requestJson("/api/v1/calculators/table2x2", values);
+  }
+
+  gradeRisk(params = {}) {
+    requireFields(params, ["measure", "effect", "ci_low", "ci_high", "acr"]);
+    const measure = String(params.measure).trim().toUpperCase();
+    if (!["OR", "RR", "HR"].includes(measure)) throw new Error("measure must be OR, RR or HR");
+    const values = { measure };
+    for (const name of ["effect", "ci_low", "ci_high"]) {
+      values[name] = checkNumber(params[name], name, 0.000001);
+    }
+    values.acr = checkNumber(params.acr, "acr", 0.000001, 0.999999);
+    if (values.ci_low > values.ci_high) throw new Error("ci_low must be <= ci_high");
+    return this.requestJson("/api/v1/calculators/grade-risk", values);
+  }
+}
+
+function slugTerm(slug) {
+  const parts = slug.split("-");
+  if (
+    parts.length > 1 &&
+    parts[0].length === 7 &&
+    /^[a-z]\d{6}$/.test(parts[0])
+  ) {
+    parts.shift();
+  }
+  return parts.join(" ");
+}
+
+/**
+ * Build canonical links for one MeSH x study-design page in all eight locales.
+ *
+ * @param {string} slug MeSH descriptor slug.
+ * @param {string} design One of MESH_DESIGNS.
+ * @param {{lang?: string, baseUrl?: string}} [options]
+ * @returns {{slug: string, design: string, lang: string, url: string, urls: Record<string, string>, pubmed: string, query: string}}
+ */
+export function buildMeshDesignUrl(slug, design, { lang = "en", baseUrl = DEFAULT_BASE_URL } = {}) {
+  const slugValue = checkSlug(slug);
+  if (!MESH_DESIGNS.includes(design)) {
+    throw new Error(`design must be one of: ${MESH_DESIGNS.join(", ")}`);
+  }
+  if (!MESH_LANGUAGES.includes(lang)) {
+    throw new Error(`lang must be one of: ${MESH_LANGUAGES.join(", ")}`);
+  }
+  const origin = baseUrl.replace(/\/+$/, "");
+  const urls = {};
+  for (const code of MESH_LANGUAGES) {
+    urls[code] = `${origin}${LANGUAGE_PREFIXES[code]}/mesh/${slugValue}/design/${design}/`;
+  }
+  const term = slugTerm(slugValue);
+  const query = `("${term}"[MeSH Terms]) AND (${DESIGN_QUERIES[design]})`;
+  return {
+    slug: slugValue,
+    design,
+    lang,
+    url: urls[lang],
+    urls,
+    pubmed: `https://pubmed.ncbi.nlm.nih.gov/?term=${encodeURIComponent(query)}`,
+    query,
+  };
+}

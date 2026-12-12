@@ -1,0 +1,50 @@
+{
+  "name": "jikeyan-open-api-sdk",
+  "version": "1.0.0",
+  "description": "Zero-dependency ESM client and CLI for the Jikeyan zero-auth open research API: 300,000 OA papers, 30,956 MeSH descriptors, 27,063 OA journals and clinical calculators",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    }
+  },
+  "bin": {
+    "jikeyan-api": "./bin/jikeyan-api.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "bin/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "open-science",
+    "biomedical",
+    "open-access",
+    "mesh",
+    "pubmed",
+    "bibtex",
+    "ris",
+    "clinical-research",
+    "rest-api",
+    "sdk"
+  ],
+  "author": "Rex",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/871922384/jikeyan-open-api-sdk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/871922384/jikeyan-open-api-sdk/issues"
+  },
+  "homepage": "https://global.jikeyan.cn/en/tools/"
+}
