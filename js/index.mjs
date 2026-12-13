@@ -8,7 +8,7 @@ export const DEFAULT_TOOL_BASE_URL = "https://api.jikeyan.cn";
 export const DEFAULT_SHIFT_BASE_URL = "https://jipaiban.junshian.cn";
 export const DEFAULT_TIMEOUT = 15000;
 export const USER_AGENT =
-  "jikeyan-open-api-sdk/1.3.0 (+https://github.com/871922384/jikeyan-open-api-sdk)";
+  "jikeyan-open-api-sdk/1.4.0 (+https://github.com/871922384/jikeyan-open-api-sdk)";
 
 export const TOOL_API_KEY_ENV = "JIKEYAN_TOOL_API_KEY";
 export const TOOL_BASE_URL_ENV = "JIKEYAN_TOOL_BASE_URL";
@@ -153,6 +153,61 @@ function requireFields(params, names) {
   if (missing.length > 0) {
     throw new Error(`missing required parameter(s): ${missing.join(", ")}`);
   }
+}
+
+function scrubAll(value, secrets) {
+  let out = value;
+  for (const secret of secrets) out = scrubSecret(out, secret);
+  return out;
+}
+
+function checkOptionalText(value, name, limit = 120) {
+  if (value === undefined || value === null) return undefined;
+  const text = String(value).trim();
+  if (!text) return undefined;
+  if (text.length > limit) throw new Error(`${name} must be at most ${limit} characters`);
+  return text;
+}
+
+function checkServices(services) {
+  if (!Array.isArray(services) || services.length === 0) {
+    throw new Error("services must be a non-empty array of service names");
+  }
+  return services.map((service, index) => {
+    if (typeof service !== "string") throw new Error(`service ${index} must be a string`);
+    const name = service.trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(name)) {
+      throw new Error(`service ${index} must be a non-empty identifier`);
+    }
+    return name;
+  });
+}
+
+function manuscriptContent(blocksOrText) {
+  if (typeof blocksOrText === "string") {
+    const text = blocksOrText.trim();
+    if (!text) throw new Error("manuscript text is required");
+    return { body: { text }, secrets: [text] };
+  }
+  if (Array.isArray(blocksOrText)) {
+    if (blocksOrText.length === 0) {
+      throw new Error("at least one manuscript block is required");
+    }
+    const blocks = [];
+    const secrets = [];
+    blocksOrText.forEach((block, index) => {
+      if (block === null || typeof block !== "object" || Array.isArray(block)) {
+        throw new Error(`manuscript block ${index} must be an object`);
+      }
+      const record = { ...block };
+      blocks.push(record);
+      for (const value of Object.values(record)) {
+        if (typeof value === "string" && value.trim()) secrets.push(value.trim());
+      }
+    });
+    return { body: { blocks }, secrets };
+  }
+  throw new Error("blocksOrText must be a string or an array of blocks");
 }
 
 export class JikeyanClient {
@@ -481,6 +536,98 @@ export class JikeyanClient {
 
   getToolCredits() {
     return this.toolRequestJson("GET", "/api/v1/tools/credits");
+  }
+
+  async #manuscriptJson(method, path, { body, secrets = [], headers } = {}) {
+    try {
+      return await this.toolRequestJson(method, path, { body, headers });
+    } catch (error) {
+      if (!(error instanceof JikeyanAPIError)) throw error;
+      throw new JikeyanAPIError(error.status, scrubAll(error.detail, secrets), {
+        path: error.path,
+        payload: scrubAll(error.payload, secrets),
+      });
+    }
+  }
+
+  quoteManuscriptReview(
+    blocksOrText,
+    services,
+    { privateUploadConsent = false, studyType, reportingStandard } = {},
+  ) {
+    const { body, secrets } = manuscriptContent(blocksOrText);
+    body.services = checkServices(services);
+    body.private_upload_consent = Boolean(privateUploadConsent);
+    const study = checkOptionalText(studyType, "studyType");
+    if (study) body.study_type = study;
+    const standard = checkOptionalText(reportingStandard, "reportingStandard");
+    if (standard) body.reporting_standard = standard;
+    return this.#manuscriptJson("POST", "/api/v1/tools/manuscript-review/quotes", {
+      body,
+      secrets,
+    });
+  }
+
+  createManuscriptReviewJob({ quoteId, maxPoints, confirmSpend = false, idempotencyKey } = {}) {
+    if (confirmSpend !== true) {
+      throw new Error(
+        "createManuscriptReviewJob freezes credits; pass confirmSpend: true to continue",
+      );
+    }
+    const quote = String(quoteId ?? "").trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(quote)) {
+      throw new Error("quoteId must be a non-empty identifier");
+    }
+    const points = checkInteger(maxPoints, "maxPoints", 1);
+    const key = String(idempotencyKey ?? "").trim() || crypto.randomUUID();
+    if (key.length > 200 || /\s/.test(key)) {
+      throw new Error("idempotencyKey must be 1-200 characters without spaces");
+    }
+    return this.#manuscriptJson("POST", "/api/v1/tools/manuscript-review/jobs", {
+      body: { quote_id: quote, max_points: points },
+      headers: { "Idempotency-Key": key },
+    });
+  }
+
+  recheckManuscriptReview(parentJobId, blocksOrText, { confirmSpend = false } = {}) {
+    if (confirmSpend !== true) {
+      throw new Error(
+        "recheckManuscriptReview freezes credits; pass confirmSpend: true to continue",
+      );
+    }
+    const parent = String(parentJobId ?? "").trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(parent)) {
+      throw new Error("parentJobId must be a non-empty identifier");
+    }
+    const { body, secrets } = manuscriptContent(blocksOrText);
+    body.parent_job_id = parent;
+    return this.#manuscriptJson("POST", "/api/v1/tools/manuscript-review/recheck", {
+      body,
+      secrets,
+    });
+  }
+
+  async deleteManuscriptArtifact(artifactId) {
+    const artifact = String(artifactId ?? "").trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(artifact)) {
+      throw new Error("artifactId must be a non-empty identifier");
+    }
+    const path = `/api/v1/tools/manuscript-review/artifacts/${encodeURIComponent(artifact)}`;
+    const text = await this.toolRequest("DELETE", path);
+    if (!text.trim()) return { artifact_id: artifact, deleted: true };
+    let payload;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new JikeyanAPIError(null, "response is not valid JSON", {
+        path,
+        payload: text.slice(0, 300),
+      });
+    }
+    if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new JikeyanAPIError(null, "response JSON is not an object", { path, payload });
+    }
+    return payload;
   }
 }
 

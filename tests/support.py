@@ -436,6 +436,123 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/v1/tools/manuscript-review/quotes":
+            if self._tool_key() is None:
+                return
+            text = body.get("text")
+            blocks = body.get("blocks")
+            services = body.get("services")
+            if not isinstance(services, list) or not services:
+                self._send(400, {"error": "services must be a non-empty list"})
+                return
+            if isinstance(text, str):
+                rows = [line for line in text.splitlines() if line.strip()]
+                echo = text if "echo-me" in text else None
+            elif isinstance(blocks, list):
+                rows = blocks
+                echo = None
+                for block in blocks:
+                    for value in block.values():
+                        if isinstance(value, str) and "echo-me" in value:
+                            echo = value
+                            break
+                    if echo:
+                        break
+            else:
+                self._send(400, {"error": "text or blocks is required"})
+                return
+            if echo:
+                self._send(422, {"error": f"manuscript rejected: {echo}"})
+                return
+            checkable = max(0, len(rows) - 1)
+            self._send(
+                200,
+                {
+                    "quote_id": "msquote_0001",
+                    "total_blocks": len(rows),
+                    "checkable_count": checkable,
+                    "services": services,
+                    "max_points": checkable,
+                    "price_version": "2026-12-13",
+                    "expires_at": "2026-12-13T12:00:00Z",
+                    "private_upload_consent": bool(body.get("private_upload_consent")),
+                },
+            )
+            return
+
+        if path == "/api/v1/tools/manuscript-review/jobs":
+            if self._tool_key() is None:
+                return
+            if not self.headers.get("Idempotency-Key"):
+                self._send(400, {"error": "Idempotency-Key header is required"})
+                return
+            quote_id = body.get("quote_id")
+            max_points = body.get("max_points")
+            if not isinstance(quote_id, str) or not quote_id:
+                self._send(400, {"error": "quote_id is required"})
+                return
+            if not isinstance(max_points, int) or isinstance(max_points, bool):
+                self._send(400, {"error": "max_points must be an integer"})
+                return
+            if quote_id == "expired":
+                self._send(410, {"error": "quote expired"})
+                return
+            if quote_id == "poor":
+                self._send(402, {"error": "insufficient points"})
+                return
+            self._send(
+                202,
+                {
+                    "job_id": "msjob_0001",
+                    "quote_id": quote_id,
+                    "status": "queued",
+                    "max_points": max_points,
+                    "frozen_points": max_points,
+                },
+            )
+            return
+
+        if path == "/api/v1/tools/manuscript-review/recheck":
+            if self._tool_key() is None:
+                return
+            parent = body.get("parent_job_id")
+            if not isinstance(parent, str) or not parent:
+                self._send(400, {"error": "parent_job_id is required"})
+                return
+            if parent == "missing":
+                self._send(404, {"error": "parent job not found"})
+                return
+            if not isinstance(body.get("text"), str) and not isinstance(
+                body.get("blocks"), list
+            ):
+                self._send(400, {"error": "text or blocks is required"})
+                return
+            self._send(
+                202,
+                {
+                    "job_id": "msjob_0002",
+                    "parent_job_id": parent,
+                    "status": "queued",
+                    "max_points": 3,
+                    "frozen_points": 3,
+                },
+            )
+            return
+
+        self._send(404, {"error": "unknown endpoint", "path": path})
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        path, _query, _state = self._record()
+        prefix = "/api/v1/tools/manuscript-review/artifacts/"
+        if path.startswith(prefix):
+            if self._tool_key() is None:
+                return
+            artifact_id = path[len(prefix) :]
+            if artifact_id == "missing":
+                self._send(404, {"error": "artifact not found"})
+                return
+            self._send(200, {"artifact_id": artifact_id, "deleted": True})
+            return
         self._send(404, {"error": "unknown endpoint", "path": path})
 
 

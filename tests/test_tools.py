@@ -207,7 +207,7 @@ class ToolClientTest(unittest.TestCase):
         self.assertNotIn("authorization", self.api.state.last["headers"])
 
     def test_version_is_bumped(self) -> None:
-        self.assertEqual(__version__, "1.3.0")
+        self.assertEqual(__version__, "1.4.0")
 
 
 class ToolCLITest(unittest.TestCase):

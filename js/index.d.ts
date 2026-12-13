@@ -292,6 +292,50 @@ export interface ReferenceCheckJobOptions {
   idempotencyKey?: string;
 }
 
+export interface ManuscriptReviewQuote {
+  quote_id: string;
+  total_blocks?: number;
+  checkable_count?: number;
+  services?: string[];
+  max_points?: number;
+  price_version?: string;
+  expires_at?: string;
+  [key: string]: unknown;
+}
+
+export interface ManuscriptReviewJob {
+  job_id: string;
+  parent_job_id?: string;
+  status: string;
+  max_points?: number;
+  frozen_points?: number;
+  created_at?: string;
+  [key: string]: unknown;
+}
+
+export interface ManuscriptArtifactDelete {
+  artifact_id: string;
+  deleted: boolean;
+  [key: string]: unknown;
+}
+
+export interface ManuscriptQuoteOptions {
+  privateUploadConsent?: boolean;
+  studyType?: string;
+  reportingStandard?: string;
+}
+
+export interface ManuscriptReviewJobOptions {
+  quoteId: string;
+  maxPoints: number;
+  confirmSpend?: boolean;
+  idempotencyKey?: string;
+}
+
+export interface ManuscriptRecheckOptions {
+  confirmSpend?: boolean;
+}
+
 export interface PaperSearchOptions {
   q?: string;
   limit?: number;
@@ -378,6 +422,19 @@ export class JikeyanClient {
   getReferenceCheckJob(jobId: string, options?: { outputFormat?: "json" }): Promise<ReferenceCheckJob>;
   getReferenceCheckJob(jobId: string, options: { outputFormat: "csv" }): Promise<string>;
   getToolCredits(): Promise<ToolCredits>;
+
+  quoteManuscriptReview(
+    blocksOrText: string | Record<string, unknown>[],
+    services: string[],
+    options?: ManuscriptQuoteOptions,
+  ): Promise<ManuscriptReviewQuote>;
+  createManuscriptReviewJob(options: ManuscriptReviewJobOptions): Promise<ManuscriptReviewJob>;
+  recheckManuscriptReview(
+    parentJobId: string,
+    blocksOrText: string | Record<string, unknown>[],
+    options?: ManuscriptRecheckOptions,
+  ): Promise<ManuscriptReviewJob>;
+  deleteManuscriptArtifact(artifactId: string): Promise<ManuscriptArtifactDelete>;
 }
 
 export function buildMeshDesignUrl(

@@ -22,7 +22,7 @@ DEFAULT_BASE_URL = "https://global.jikeyan.cn"
 DEFAULT_TOOL_BASE_URL = "https://api.jikeyan.cn"
 DEFAULT_TIMEOUT = 15.0
 USER_AGENT = (
-    "jikeyan-open-api-sdk/1.3.0 "
+    "jikeyan-open-api-sdk/1.4.0 "
     "(+https://github.com/871922384/jikeyan-open-api-sdk)"
 )
 
@@ -154,6 +154,61 @@ def _require(params: Mapping[str, Any], names: tuple[str, ...]) -> None:
     missing = [name for name in names if params.get(name) is None]
     if missing:
         raise ValueError("missing required parameter(s): " + ", ".join(missing))
+
+
+def _scrub_all(value: Any, secrets: list[str]) -> Any:
+    """Return ``value`` with every supplied secret replaced by ``***``."""
+    for secret in secrets:
+        value = _scrub(value, secret)
+    return value
+
+
+def _optional_text(value: Any, name: str, *, limit: int = 120) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if len(text) > limit:
+        raise ValueError(f"{name} must be at most {limit} characters")
+    return text
+
+
+def _manuscript_services(services: Any) -> list[str]:
+    if isinstance(services, (str, bytes)) or not isinstance(services, (list, tuple)):
+        raise ValueError("services must be a non-empty sequence of service names")
+    if not services:
+        raise ValueError("services must be a non-empty sequence of service names")
+    cleaned: list[str] = []
+    for index, service in enumerate(services):
+        if not isinstance(service, str):
+            raise ValueError(f"service {index} must be a string")
+        cleaned.append(_validate_identifier(service, f"service {index}"))
+    return cleaned
+
+
+def _manuscript_content(blocks_or_text: Any) -> tuple[dict[str, Any], list[str]]:
+    """Split manuscript input into a request body fragment and scrub secrets."""
+    if isinstance(blocks_or_text, str):
+        text = blocks_or_text.strip()
+        if not text:
+            raise ValueError("manuscript text is required")
+        return {"text": text}, [text]
+    if isinstance(blocks_or_text, (list, tuple)):
+        if not blocks_or_text:
+            raise ValueError("at least one manuscript block is required")
+        blocks: list[dict[str, Any]] = []
+        secrets: list[str] = []
+        for index, block in enumerate(blocks_or_text):
+            if not isinstance(block, Mapping):
+                raise ValueError(f"manuscript block {index} must be an object")
+            record = dict(block)
+            blocks.append(record)
+            for value in record.values():
+                if isinstance(value, str) and value.strip():
+                    secrets.append(value.strip())
+        return {"blocks": blocks}, secrets
+    raise ValueError("blocks_or_text must be a string or a sequence of blocks")
 
 
 class JikeyanClient:
@@ -384,6 +439,27 @@ class JikeyanClient:
             )
         return payload
 
+    def _manuscript_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: Mapping[str, Any],
+        secrets: list[str] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Hosted manuscript call whose errors never echo the manuscript."""
+        try:
+            return self._tool_json(method, path, body=body, headers=headers)
+        except JikeyanAPIError as exc:
+            hidden = secrets or []
+            raise JikeyanAPIError(
+                exc.status,
+                _scrub_all(exc.message, hidden),
+                path=exc.path,
+                payload=_scrub_all(exc.payload, hidden),
+            ) from exc
+
     # ------------------------------------------------------------------ #
     # Metadata endpoints
     # ------------------------------------------------------------------ #
@@ -611,3 +687,116 @@ class JikeyanClient:
     def get_tool_credits(self) -> dict[str, Any]:
         """Return available and frozen points plus recent ledger entries."""
         return self._tool_json("GET", "/api/v1/tools/credits")
+
+    # ------------------------------------------------------------------ #
+    # Hosted manuscript-review tools (optional tool API key)
+    # ------------------------------------------------------------------ #
+    def quote_manuscript_review(
+        self,
+        blocks_or_text: Any,
+        services: Any,
+        private_upload_consent: bool = False,
+        study_type: str | None = None,
+        reporting_standard: str | None = None,
+    ) -> dict[str, Any]:
+        """Price a manuscript review for the requested services for free.
+
+        ``blocks_or_text`` is either the manuscript text (string) or a
+        sequence of mapping blocks. ``services`` is a non-empty sequence of
+        service identifiers. ``private_upload_consent`` must be set when the
+        caller allows the manuscript to be stored by the hosted service. No
+        points are spent by this call.
+        """
+        body, secrets = _manuscript_content(blocks_or_text)
+        body["services"] = _manuscript_services(services)
+        body["private_upload_consent"] = bool(private_upload_consent)
+        study = _optional_text(study_type, "study_type")
+        if study:
+            body["study_type"] = study
+        standard = _optional_text(reporting_standard, "reporting_standard")
+        if standard:
+            body["reporting_standard"] = standard
+        return self._manuscript_json(
+            "POST",
+            "/api/v1/tools/manuscript-review/quotes",
+            body=body,
+            secrets=secrets,
+        )
+
+    def create_manuscript_review_job(
+        self,
+        quote_id: str,
+        max_points: int,
+        confirm_spend: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Freeze ``max_points`` and start a hosted manuscript-review job.
+
+        The call refuses to run unless ``confirm_spend=True`` because it
+        spends credits. When ``idempotency_key`` is omitted a random UUID is
+        generated so that a retried call cannot create a second job.
+        """
+        if confirm_spend is not True:
+            raise ValueError(
+                "create_manuscript_review_job freezes credits; "
+                "pass confirm_spend=True to continue"
+            )
+        quote = _validate_identifier(quote_id, "quote_id")
+        points = _as_int(max_points, "max_points", minimum=1)
+        key = str(idempotency_key or "").strip() or str(uuid.uuid4())
+        if len(key) > 200 or any(char.isspace() for char in key):
+            raise ValueError("idempotency_key must be 1-200 characters without spaces")
+        return self._manuscript_json(
+            "POST",
+            "/api/v1/tools/manuscript-review/jobs",
+            body={"quote_id": quote, "max_points": points},
+            headers={"Idempotency-Key": key},
+        )
+
+    def recheck_manuscript_review(
+        self,
+        parent_job_id: str,
+        blocks_or_text: Any,
+        confirm_spend: bool = False,
+    ) -> dict[str, Any]:
+        """Re-run a review against a parent job after a manuscript revision.
+
+        The call refuses to run unless ``confirm_spend=True`` because it
+        spends credits.
+        """
+        if confirm_spend is not True:
+            raise ValueError(
+                "recheck_manuscript_review freezes credits; "
+                "pass confirm_spend=True to continue"
+            )
+        parent = _validate_identifier(parent_job_id, "parent_job_id")
+        body, secrets = _manuscript_content(blocks_or_text)
+        body["parent_job_id"] = parent
+        return self._manuscript_json(
+            "POST",
+            "/api/v1/tools/manuscript-review/recheck",
+            body=body,
+            secrets=secrets,
+        )
+
+    def delete_manuscript_artifact(self, artifact_id: str) -> dict[str, Any]:
+        """Delete one hosted manuscript artifact and return the receipt."""
+        artifact = _validate_identifier(artifact_id, "artifact_id")
+        path = (
+            "/api/v1/tools/manuscript-review/artifacts/"
+            + urllib.parse.quote(artifact, safe="")
+        )
+        text = self._tool_request("DELETE", path)
+        if not text.strip():
+            return {"artifact_id": artifact, "deleted": True}
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise JikeyanAPIError(
+                None, "response is not valid JSON", path=path, payload=text[:300]
+            ) from exc
+        if not isinstance(payload, dict):
+            raise JikeyanAPIError(
+                None, "response JSON is not an object", path=path, payload=payload
+            )
+        return payload

@@ -16,7 +16,7 @@ import {
   buildMeshDesignUrl,
 } from "../index.mjs";
 
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 
 const OPTIONS = {
   version: { type: "boolean", short: "V" },
@@ -30,6 +30,10 @@ const OPTIONS = {
   "max-points": { type: "string" },
   "idempotency-key": { type: "string" },
   "confirm-spend": { type: "boolean" },
+  service: { type: "string", multiple: true },
+  "private-upload-consent": { type: "boolean" },
+  "study-type": { type: "string" },
+  "reporting-standard": { type: "string" },
   limit: { type: "string" },
   year: { type: "string" },
   country: { type: "string" },
@@ -124,6 +128,28 @@ function printCredits(payload) {
   }
   const ledger = payload.ledger ?? [];
   if (ledger.length > 0) console.log(`ledger_entries: ${ledger.length}`);
+}
+
+function printMsQuote(payload) {
+  for (const name of [
+    "quote_id",
+    "total_blocks",
+    "checkable_count",
+    "services",
+    "max_points",
+    "price_version",
+    "expires_at",
+  ]) {
+    if (payload[name] === undefined) continue;
+    const value = Array.isArray(payload[name]) ? payload[name].join(",") : payload[name];
+    console.log(`${name}: ${value}`);
+  }
+}
+
+function printMsDeleted(payload) {
+  for (const name of ["artifact_id", "deleted"]) {
+    if (payload[name] !== undefined) console.log(`${name}: ${payload[name]}`);
+  }
 }
 
 function printHealth(payload) {
@@ -381,6 +407,62 @@ async function main() {
     case "ref-credits": {
       const payload = await client.getToolCredits();
       asJson ? dump(payload) : printCredits(payload);
+      return 0;
+    }
+    case "ms-quote": {
+      let text = values.text ?? positionals[1];
+      if (!text) {
+        if (process.stdin.isTTY) throw new Error("ms-quote requires TEXT or piped stdin");
+        text = await readStdin();
+      }
+      if (!text.trim()) throw new Error("manuscript text is empty");
+      const payload = await client.quoteManuscriptReview(text, values.service ?? [], {
+        privateUploadConsent: Boolean(values["private-upload-consent"]),
+        studyType: values["study-type"],
+        reportingStandard: values["reporting-standard"],
+      });
+      asJson ? dump(payload) : printMsQuote(payload);
+      return 0;
+    }
+    case "ms-run": {
+      if (!values["confirm-spend"]) {
+        throw new Error("ms-run freezes credits; re-run with --confirm-spend to continue");
+      }
+      const quoteId = positionals[1];
+      if (!quoteId) throw new Error("ms-run requires a QUOTE_ID");
+      if (values["max-points"] === undefined) throw new Error("ms-run requires --max-points");
+      const payload = await client.createManuscriptReviewJob({
+        quoteId,
+        maxPoints: integer(values["max-points"], "max-points", undefined),
+        confirmSpend: true,
+        idempotencyKey: values["idempotency-key"],
+      });
+      asJson ? dump(payload) : printJobCreated(payload);
+      return 0;
+    }
+    case "ms-recheck": {
+      if (!values["confirm-spend"]) {
+        throw new Error("ms-recheck freezes credits; re-run with --confirm-spend to continue");
+      }
+      const parentJobId = positionals[1];
+      if (!parentJobId) throw new Error("ms-recheck requires a PARENT_JOB_ID");
+      let text = values.text ?? positionals[2];
+      if (!text) {
+        if (process.stdin.isTTY) throw new Error("ms-recheck requires TEXT or piped stdin");
+        text = await readStdin();
+      }
+      if (!text.trim()) throw new Error("manuscript text is empty");
+      const payload = await client.recheckManuscriptReview(parentJobId, text, {
+        confirmSpend: true,
+      });
+      asJson ? dump(payload) : printJobCreated(payload);
+      return 0;
+    }
+    case "ms-delete": {
+      const artifactId = positionals[1];
+      if (!artifactId) throw new Error("ms-delete requires an ARTIFACT_ID");
+      const payload = await client.deleteManuscriptArtifact(artifactId);
+      asJson ? dump(payload) : printMsDeleted(payload);
       return 0;
     }
     default:

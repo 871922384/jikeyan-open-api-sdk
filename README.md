@@ -1,6 +1,6 @@
 # jikeyan-open-api-sdk
 
-**Zero-dependency Python and TypeScript/Node SDKs for the Jikeyan open research API — 750,000 open-access papers, 30,956 MeSH descriptors, a 30,956 × 10 MeSH × design matrix, 27,063 × 2 OA journal kits, 609,758 shift pages, 20,431,056 indexable URLs and clinical calculators behind one small client. Version 1.3.0 adds an opt-in hosted reference-check client.**
+**Zero-dependency Python and TypeScript/Node SDKs for the Jikeyan open research API — 750,000 open-access papers, 30,956 MeSH descriptors, a 30,956 × 10 MeSH × design matrix, 27,063 × 2 OA journal kits, 609,758 shift pages, 20,431,056 indexable URLs and clinical calculators behind one small client. Version 1.4.0 adds opt-in hosted manuscript-review tools on top of the reference-check client.**
 
 [![CI](https://github.com/871922384/jikeyan-open-api-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/871922384/jikeyan-open-api-sdk/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -42,6 +42,7 @@ use a credential, and they never run unless you supply one explicitly.
 - [Eight-language MeSH × design links](#eight-language-mesh--design-links)
 - [OA journal kits and shift comparisons](#oa-journal-kits-and-shift-comparisons)
 - [Hosted reference-check tools](#hosted-reference-check-tools)
+- [Hosted manuscript review](#hosted-manuscript-review)
 - [Errors and timeouts](#errors-and-timeouts)
 - [Tests and CI](#tests-and-ci)
 - [Ecosystem](#ecosystem)
@@ -172,6 +173,10 @@ definitions ship in `js/index.d.ts`.
 | `create_reference_check_job(quote_id, max_points, idempotency_key=None)` | `createReferenceCheckJob({ quoteId, maxPoints, idempotencyKey })` | `POST /api/v1/tools/reference-check/jobs` |
 | `get_reference_check_job(job_id, output_format="json")` | `getReferenceCheckJob(jobId, { outputFormat })` | `GET /api/v1/tools/jobs/{job_id}` |
 | `get_tool_credits()` | `getToolCredits()` | `GET /api/v1/tools/credits` |
+| `quote_manuscript_review(blocks_or_text, services, private_upload_consent=False, study_type=None, reporting_standard=None)` | `quoteManuscriptReview(blocksOrText, services, { privateUploadConsent, studyType, reportingStandard })` | `POST /api/v1/tools/manuscript-review/quotes` |
+| `create_manuscript_review_job(quote_id, max_points, confirm_spend=False, idempotency_key=None)` | `createManuscriptReviewJob({ quoteId, maxPoints, confirmSpend, idempotencyKey })` | `POST /api/v1/tools/manuscript-review/jobs` |
+| `recheck_manuscript_review(parent_job_id, blocks_or_text, confirm_spend=False)` | `recheckManuscriptReview(parentJobId, blocksOrText, { confirmSpend })` | `POST /api/v1/tools/manuscript-review/recheck` |
+| `delete_manuscript_artifact(artifact_id)` | `deleteManuscriptArtifact(artifactId)` | `DELETE /api/v1/tools/manuscript-review/artifacts/{artifact_id}` |
 
 `limit` is always `1..100` (default 20). Paper search needs `q` or `year`
 (1990–2027). Journal search needs `q`, `country` or `no_apc=true`.
@@ -355,6 +360,80 @@ ever prints the key: it stays out of `repr()`, `toString()`, error messages and
 the mocked responses used in the tests, and any value an upstream service
 echoes back is replaced with `***`.
 
+## Hosted manuscript review
+
+The manuscript-review service uses the same hosted origin and tool API key as
+the reference-check tools. It prices a manuscript, starts a metered review,
+rechecks a revised draft against an earlier job, and deletes stored artifacts.
+The manuscript is sent only to the hosted origin; the public read methods stay
+zero-auth.
+
+```python
+hosted = JikeyanClient(tool_api_key="...")           # or JIKEYAN_TOOL_API_KEY
+
+quote = hosted.quote_manuscript_review(
+    manuscript_text,
+    ["clarity", "consistency"],
+    private_upload_consent=True,
+    study_type="rct",
+    reporting_standard="CONSORT",
+)
+job = hosted.create_manuscript_review_job(
+    quote["quote_id"], quote["max_points"], confirm_spend=True
+)
+revised = hosted.recheck_manuscript_review(
+    job["job_id"], revised_text, confirm_spend=True
+)
+hosted.delete_manuscript_artifact("art_0001")
+```
+
+```js
+const quote = await hosted.quoteManuscriptReview(
+  manuscriptText,
+  ["clarity", "consistency"],
+  {
+    privateUploadConsent: true,
+    studyType: "rct",
+    reportingStandard: "CONSORT",
+  },
+);
+const job = await hosted.createManuscriptReviewJob({
+  quoteId: quote.quote_id,
+  maxPoints: quote.max_points,
+  confirmSpend: true,
+});
+const revised = await hosted.recheckManuscriptReview(job.job_id, revisedText, {
+  confirmSpend: true,
+});
+await hosted.deleteManuscriptArtifact("art_0001");
+```
+
+`blocks_or_text` accepts either the full manuscript text (string) or a
+sequence of mapping blocks. `services` is a non-empty list of service
+identifiers. `private_upload_consent` must be set when the caller allows the
+hosted service to store the manuscript; it defaults to `False`.
+
+Both spending methods refuse to run unless `confirm_spend=True` (Python) or
+`confirmSpend: true` (Node.js) is passed, and that check happens before any
+network call. `create_manuscript_review_job` also generates a UUID
+`Idempotency-Key` when none is supplied, so a retry cannot create a second
+job.
+
+### Command line
+
+```bash
+jikeyan-api ms-quote --service clarity --service consistency < manuscript.txt
+jikeyan-api ms-quote "Doe J. manuscript text" --service clarity --private-upload-consent
+jikeyan-api ms-run msquote_0001 --max-points 12 --confirm-spend
+jikeyan-api ms-recheck msjob_0001 --confirm-spend < revised.txt
+jikeyan-api ms-delete art_0001
+```
+
+`ms-run` and `ms-recheck` freeze credits and exit with code `2` unless
+`--confirm-spend` is present. Neither the tool key nor the submitted
+manuscript is echoed in errors or CLI output; any value the service reflects
+back is replaced with `***`.
+
 ## Errors and timeouts
 
 Python:
@@ -413,7 +492,10 @@ same behaviour with `node:test`.
 The hosted tools add offline mock tests in both languages for the bearer header,
 the generated and explicit `Idempotency-Key`, JSON and CSV job retrieval, the
 `402`/`403`/`410` paths, the zero-key error message, and key redaction in
-`repr()`, `toString()`, CLI stderr and API error payloads.
+`repr()`, `toString()`, CLI stderr and API error payloads. The manuscript-review
+suite adds the four `ms-*` commands, the `--confirm-spend` gate before any
+request, the `private_upload_consent` flag, artifact deletion, and redaction of
+both the tool key and the submitted manuscript.
 
 CI runs Python 3.10–3.13 and Node.js 20/22, then builds a wheel and
 smoke-tests the console script.
@@ -452,7 +534,7 @@ The package license is MIT. Upstream data keeps its own licenses.
 ## 中文摘要
 
 `jikeyan-open-api-sdk` 是极科研开放科研 REST API 的零依赖 Python 与
-TypeScript/Node SDK，同时提供同名 CLI。当前版本 **1.3.0**。公开读取接口直连
+TypeScript/Node SDK，同时提供同名 CLI。当前版本 **1.4.0**。公开读取接口直连
 `https://global.jikeyan.cn/api/v1/*`，无需 API Key、账号或 Cookie。
 
 - 覆盖 **750,000** 篇开放获取生物医学文献、**30,956** 条 NLM MeSH
@@ -473,6 +555,13 @@ TypeScript/Node SDK，同时提供同名 CLI。当前版本 **1.3.0**。公开�
 - CLI 另增 `ref-quote`、`ref-run`、`ref-job`、`ref-credits` 四个子命令，
   `ref-run` 必须显式 `--confirm-spend` 才会扣点；密钥不会出现在 `repr`、
   日志、错误信息或命令行输出中，上游回显的值统一替换为 `***`。
+- 托管稿件评审：`quote_manuscript_review()` 免费报价，
+  `create_manuscript_review_job()` 与 `recheck_manuscript_review()` 冻结
+  点数建任务（均须显式 `confirm_spend=True`），
+  `delete_manuscript_artifact()` 删除已存产物；CLI 对应
+  `ms-quote`、`ms-run`、`ms-recheck`、`ms-delete`，`ms-run` 与
+  `ms-recheck` 同样必须 `--confirm-spend`。工具密钥与稿件正文都不会出现在
+  错误或输出中，上游回显内容统一替换为 `***`。
 - `build_mesh_design_url()` 离线生成 8 语种 MeSH × 研究设计链接与 PubMed
   检索直链。
 - 全部测试使用本地 mock HTTP 服务，CI 不依赖外网；Python 与 Node 测试

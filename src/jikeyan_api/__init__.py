@@ -26,7 +26,7 @@ from .mesh import (
     build_shift_compare_url,
 )
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 __all__ = [
     "DEFAULT_BASE_URL",
