@@ -1,6 +1,6 @@
 # jikeyan-open-api-sdk
 
-**Zero-dependency Python and TypeScript/Node SDKs for the Jikeyan zero-auth open research API — 750,000 open-access papers, 30,956 MeSH descriptors, a 30,956 × 10 MeSH × design matrix, 27,063 × 2 OA journal kits, 609,758 shift pages, 20,431,056 indexable URLs and clinical calculators behind one small client.**
+**Zero-dependency Python and TypeScript/Node SDKs for the Jikeyan open research API — 750,000 open-access papers, 30,956 MeSH descriptors, a 30,956 × 10 MeSH × design matrix, 27,063 × 2 OA journal kits, 609,758 shift pages, 20,431,056 indexable URLs and clinical calculators behind one small client. Version 1.3.0 adds an opt-in hosted reference-check client.**
 
 [![CI](https://github.com/871922384/jikeyan-open-api-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/871922384/jikeyan-open-api-sdk/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -16,14 +16,18 @@ method names and the same behaviour:
 - **TypeScript / Node.js** — ESM, native `fetch`, complete `.d.ts` declarations, CLI `jikeyan-api`.
 
 Both clients are thin: they validate parameters locally, encode URLs correctly,
-map HTTP failures to typed errors, and return the API's JSON unchanged. No API
-key, account, cookie, telemetry or `.env` file is involved.
+map HTTP failures to typed errors, and return the API's JSON unchanged. The
+public read methods need no API key, account, cookie, telemetry or `.env` file.
+The optional reference-check tools described below are the only methods that
+use a credential, and they never run unless you supply one explicitly.
 
 > **Scope.** Bibliographic and methodological reference only. This is not a
 > clinical decision-making tool. It carries no patient-level records, performs
 > no access-control circumvention, publishes no commercial citation metrics or
 > journal ordering, and implies no institutional endorsement. The calculators
-> are research-methods utilities, not medical guidance.
+> are research-methods utilities, not medical guidance. The hosted tools check
+> bibliographic metadata only; they do not judge whether a paper supports a
+> manuscript's claim.
 
 ---
 
@@ -37,6 +41,7 @@ key, account, cookie, telemetry or `.env` file is involved.
 - [Command line](#command-line)
 - [Eight-language MeSH × design links](#eight-language-mesh--design-links)
 - [OA journal kits and shift comparisons](#oa-journal-kits-and-shift-comparisons)
+- [Hosted reference-check tools](#hosted-reference-check-tools)
 - [Errors and timeouts](#errors-and-timeouts)
 - [Tests and CI](#tests-and-ci)
 - [Ecosystem](#ecosystem)
@@ -60,7 +65,8 @@ key, account, cookie, telemetry or `.env` file is involved.
 
 The REST surface is described by its own OpenAPI 3.1 document at
 `https://global.jikeyan.cn/api/v1/openapi.json`. The API is zero-auth and
-CORS-enabled for `GET`, `HEAD` and `OPTIONS`.
+CORS-enabled for `GET`, `HEAD` and `OPTIONS`. The optional hosted
+reference-check endpoints live on a separate origin, `https://api.jikeyan.cn`.
 
 ## Install
 
@@ -162,6 +168,10 @@ definitions ship in `js/index.d.ts`.
 | `sample_size(**params)` | `sampleSize(params)` | `GET /api/v1/calculators/sample-size` |
 | `table2x2(**params)` | `table2x2(params)` | `GET /api/v1/calculators/table2x2` |
 | `grade_risk(**params)` | `gradeRisk(params)` | `GET /api/v1/calculators/grade-risk` |
+| `quote_reference_check(items_or_text, format="auto")` | `quoteReferenceCheck(itemsOrText, { format })` | `POST /api/v1/tools/reference-check/quotes` |
+| `create_reference_check_job(quote_id, max_points, idempotency_key=None)` | `createReferenceCheckJob({ quoteId, maxPoints, idempotencyKey })` | `POST /api/v1/tools/reference-check/jobs` |
+| `get_reference_check_job(job_id, output_format="json")` | `getReferenceCheckJob(jobId, { outputFormat })` | `GET /api/v1/tools/jobs/{job_id}` |
+| `get_tool_credits()` | `getToolCredits()` | `GET /api/v1/tools/credits` |
 
 `limit` is always `1..100` (default 20). Paper search needs `q` or `year`
 (1990–2027). Journal search needs `q`, `country` or `no_apc=true`.
@@ -195,7 +205,8 @@ jikeyan-api grade-risk --measure OR --effect 0.72 \
   --ci-low 0.55 --ci-high 0.94 --acr 0.15
 ```
 
-Global flags: `--json`, `--base-url`, `--timeout` (seconds), `--version`.
+Global flags: `--json`, `--base-url`, `--timeout` (seconds), `--version`,
+plus `--tool-api-key` and `--tool-base-url` for the hosted tools.
 
 Exit codes: `0` success, `1` API or connection failure, `2` invalid input.
 `--json` emits the full response with stable key ordering.
@@ -259,6 +270,91 @@ const compared = buildShiftCompareUrl("two_shift_12h_2on2off", "three_shift_8h",
 `kit` accepts `checklist` or `submission-kit`. Shift patterns use the public
 `[a-z0-9_]` slugs and the year must be 2026, 2027 or 2028.
 
+## Hosted reference-check tools
+
+The methods above are zero-auth and free. The four methods below call the
+hosted reference-check service instead (`https://api.jikeyan.cn` by default)
+and need a tool API key. They are opt-in: without a key the client raises
+before sending any request, and the public read methods keep working.
+
+```python
+client = JikeyanClient("http://127.0.0.1:8080")       # public reads, no key
+hosted = JikeyanClient(tool_api_key="...")           # or JIKEYAN_TOOL_API_KEY
+```
+
+```js
+const hosted = new JikeyanClient({ toolApiKey: process.env.JIKEYAN_TOOL_API_KEY });
+```
+
+Configuration:
+
+| Setting | Python | Node.js |
+| --- | --- | --- |
+| Key | `tool_api_key=` or `JIKEYAN_TOOL_API_KEY` | `toolApiKey` or `JIKEYAN_TOOL_API_KEY` |
+| Origin | `tool_base_url=` or `JIKEYAN_TOOL_BASE_URL` | `toolBaseUrl` or `JIKEYAN_TOOL_BASE_URL` |
+
+### Quote, run, read
+
+```python
+quote = hosted.quote_reference_check(pasted_bibliography)         # format="auto"
+quote = hosted.quote_reference_check([{"title": "...", "year": 2024}], format="csv")
+
+job = hosted.create_reference_check_job(quote["quote_id"], quote["max_points"])
+report = hosted.get_reference_check_job(job["job_id"])            # dict
+table = hosted.get_reference_check_job(job["job_id"], "csv")      # raw CSV text
+credits = hosted.get_tool_credits()
+```
+
+```js
+const quote = await hosted.quoteReferenceCheck(pastedBibliography, { format: "auto" });
+const job = await hosted.createReferenceCheckJob({
+  quoteId: quote.quote_id,
+  maxPoints: quote.max_points,
+});
+const report = await hosted.getReferenceCheckJob(job.job_id);
+const table = await hosted.getReferenceCheckJob(job.job_id, { outputFormat: "csv" });
+const credits = await hosted.getToolCredits();
+```
+
+- **`quote_reference_check`** parses and deduplicates the input locally on the
+  service, returns `quote_id`, `total_rows`, `checkable_count`,
+  `duplicate_count`, `insufficient_count`, `max_points` and `expires_at`, and
+  spends nothing.
+- **`create_reference_check_job`** freezes `max_points` and returns a
+  `job_id`. It spends credits, so call it only after the user confirms the
+  quote. When `idempotency_key` is omitted the client generates a UUID, so a
+  retried call cannot create a second job.
+- **`get_reference_check_job`** is free and repeatable. `json` returns the
+  decoded object; `csv` returns the raw export and is best kept as a file.
+- **`get_tool_credits`** is free and returns available and frozen points plus
+  the recent ledger.
+
+`format` accepts `auto`, `text`, `ris`, `bibtex` or `csv`. `output_format`
+accepts `json` or `csv`. Credits are metered by the service: rows it can
+evidence are charged, while insufficient fields, missing results and upstream
+timeouts are released. Rejected calls surface as `JikeyanAPIError` with status
+`402` (insufficient points), `403` (quote or job owned by another account) or
+`410` (expired quote).
+
+### Command line
+
+```bash
+export JIKEYAN_TOOL_API_KEY=...                      # or pass --tool-api-key
+
+jikeyan-api ref-quote "Doe J. 2020. Title. Journal."
+jikeyan-api ref-quote --format ris < references.ris   # stdin is accepted
+jikeyan-api ref-run quote_0001 --max-points 46 --confirm-spend
+jikeyan-api ref-job job_0001                          # json progress
+jikeyan-api ref-job job_0001 --format csv
+jikeyan-api ref-credits
+```
+
+`ref-run` refuses to spend credits unless `--confirm-spend` is present.
+Exit code `2` covers a missing key or a missing confirmation. Neither client
+ever prints the key: it stays out of `repr()`, `toString()`, error messages and
+the mocked responses used in the tests, and any value an upstream service
+echoes back is replaced with `***`.
+
 ## Errors and timeouts
 
 Python:
@@ -292,6 +388,12 @@ Both clients accept a custom origin and timeout, so they can be pointed at a
 staging deployment or a local mock. No retries are performed automatically;
 callers decide their own backoff.
 
+Hosted tool calls add one error type: `JikeyanToolKeyError` (both languages) is
+raised locally before any request when no tool key is configured, so it never
+reaches the network. The CLI reports it as invalid input (exit code `2`), while
+`402`, `403`, `410` and connection failures arrive as `JikeyanAPIError` or
+`JikeyanConnectionError` (exit code `1`).
+
 ## Tests and CI
 
 Both suites run against a local `http.server` / `node:http` mock and never
@@ -307,6 +409,11 @@ status propagation, CLI output and exit codes, the eight-language link builder,
 the journal-kit and shift-comparison builders, repository red lines and the
 public URL allowlist. The Node suite mirrors the
 same behaviour with `node:test`.
+
+The hosted tools add offline mock tests in both languages for the bearer header,
+the generated and explicit `Idempotency-Key`, JSON and CSV job retrieval, the
+`402`/`403`/`410` paths, the zero-key error message, and key redaction in
+`repr()`, `toString()`, CLI stderr and API error payloads.
 
 CI runs Python 3.10–3.13 and Node.js 20/22, then builds a wheel and
 smoke-tests the console script.
@@ -345,7 +452,7 @@ The package license is MIT. Upstream data keeps its own licenses.
 ## 中文摘要
 
 `jikeyan-open-api-sdk` 是极科研开放科研 REST API 的零依赖 Python 与
-TypeScript/Node SDK，同时提供同名 CLI。直连
+TypeScript/Node SDK，同时提供同名 CLI。当前版本 **1.3.0**。公开读取接口直连
 `https://global.jikeyan.cn/api/v1/*`，无需 API Key、账号或 Cookie。
 
 - 覆盖 **750,000** 篇开放获取生物医学文献、**30,956** 条 NLM MeSH
@@ -357,10 +464,19 @@ TypeScript/Node SDK，同时提供同名 CLI。直连
   零运行时依赖，方法名一一对应。
 - 支持健康检查、OpenAPI、文献检索、BibTeX/RIS 下载、MeSH 检索、期刊
   检索、样本量、2×2 表与 GRADE 绝对风险计算。
+- 可选托管核验：`quote_reference_check()` 免费报价，
+  `create_reference_check_job()` 冻结点数建任务（默认自动生成 UUID
+  `Idempotency-Key`），`get_reference_check_job()` 免费读取 JSON/CSV 结果，
+  `get_tool_credits()` 查询余额。需显式提供 `tool_api_key` 或
+  `JIKEYAN_TOOL_API_KEY`，默认域名为 `https://api.jikeyan.cn`；未配置密钥时
+  在发出请求前即报错，公开读取接口完全不受影响。
+- CLI 另增 `ref-quote`、`ref-run`、`ref-job`、`ref-credits` 四个子命令，
+  `ref-run` 必须显式 `--confirm-spend` 才会扣点；密钥不会出现在 `repr`、
+  日志、错误信息或命令行输出中，上游回显的值统一替换为 `***`。
 - `build_mesh_design_url()` 离线生成 8 语种 MeSH × 研究设计链接与 PubMed
   检索直链。
 - 全部测试使用本地 mock HTTP 服务，CI 不依赖外网；Python 与 Node 测试
-  套件均覆盖错误码、URL 编码、CLI 退出码与合规红线。
+  套件均覆盖错误码、URL 编码、CLI 退出码、鉴权头、幂等键与合规红线。
 - 仅用于文献与方法学参考，不构成诊疗建议；不含患者级数据，不做访问控制
   规避，不提供商业引文指标或期刊排序。
 

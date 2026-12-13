@@ -14,10 +14,19 @@ export type MeshDesign =
 
 export type OaJournalKit = "checklist" | "submission-kit";
 
+export type QuoteFormat = "auto" | "text" | "ris" | "bibtex" | "csv";
+
+export type JobOutputFormat = "json" | "csv";
+
 export const DEFAULT_BASE_URL: string;
+export const DEFAULT_TOOL_BASE_URL: string;
 export const DEFAULT_SHIFT_BASE_URL: string;
 export const DEFAULT_TIMEOUT: number;
 export const USER_AGENT: string;
+export const TOOL_API_KEY_ENV: string;
+export const TOOL_BASE_URL_ENV: string;
+export const QUOTE_FORMATS: readonly QuoteFormat[];
+export const TOOL_OUTPUT_FORMATS: readonly JobOutputFormat[];
 export const MESH_LANGUAGES: readonly MeshLanguage[];
 export const LANGUAGE_PREFIXES: Readonly<Record<MeshLanguage, string>>;
 export const MESH_DESIGNS: readonly MeshDesign[];
@@ -29,6 +38,8 @@ export interface JikeyanClientOptions {
   timeout?: number;
   userAgent?: string;
   fetchImpl?: typeof fetch;
+  toolApiKey?: string;
+  toolBaseUrl?: string;
 }
 
 export interface HealthResponse {
@@ -225,6 +236,62 @@ export interface ShiftCompareLinks {
   urls: Record<MeshLanguage, string>;
 }
 
+export interface ReferenceCheckQuote {
+  quote_id: string;
+  total_rows: number;
+  checkable_count: number;
+  duplicate_count: number;
+  insufficient_count: number;
+  max_points: number;
+  price_version?: string;
+  expires_at?: string;
+  input_sha256?: string;
+  [key: string]: unknown;
+}
+
+export interface ReferenceCheckJobItem {
+  row: number;
+  status: string;
+  verdict?: string;
+  charged_points?: number;
+  evidence?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface ReferenceCheckJob {
+  job_id: string;
+  status: string;
+  total_rows?: number;
+  processed_rows?: number;
+  charged_points?: number;
+  released_points?: number;
+  frozen_points?: number;
+  items?: ReferenceCheckJobItem[];
+  [key: string]: unknown;
+}
+
+export interface ToolCreditLedgerEntry {
+  entry_type: string;
+  points: number;
+  created_at?: string;
+  [key: string]: unknown;
+}
+
+export interface ToolCredits {
+  available_points: number;
+  frozen_points: number;
+  free_trial_used?: boolean | number;
+  ledger?: ToolCreditLedgerEntry[];
+  keys?: Record<string, unknown>[];
+  [key: string]: unknown;
+}
+
+export interface ReferenceCheckJobOptions {
+  quoteId: string;
+  maxPoints: number;
+  idempotencyKey?: string;
+}
+
 export interface PaperSearchOptions {
   q?: string;
   limit?: number;
@@ -259,12 +326,20 @@ export class JikeyanConnectionError extends JikeyanError {
   constructor(message: string);
 }
 
+export class JikeyanToolKeyError extends JikeyanError {
+  constructor(message: string);
+}
+
+export function scrubSecret<T>(value: T, secret: string): T;
+
 export class JikeyanClient {
   constructor(options?: JikeyanClientOptions);
   readonly baseUrl: string;
+  readonly toolBaseUrl: string;
   readonly timeout: number;
   readonly userAgent: string;
   readonly fetchImpl: typeof fetch;
+  readonly toolKeyConfigured: boolean;
 
   request(path: string, params?: Record<string, unknown>, options?: { accept?: string }): Promise<string>;
   requestJson(path: string, params?: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -279,6 +354,30 @@ export class JikeyanClient {
   sampleSize(params: SampleSizeParams): Promise<SampleSizeResult>;
   table2x2(params: Table2x2Params): Promise<Table2x2Result>;
   gradeRisk(params: GradeRiskParams): Promise<GradeRiskResult>;
+
+  toolRequest(
+    method: string,
+    path: string,
+    options?: {
+      body?: unknown;
+      params?: Record<string, unknown>;
+      headers?: Record<string, string>;
+      accept?: string;
+    },
+  ): Promise<string>;
+  toolRequestJson(
+    method: string,
+    path: string,
+    options?: { body?: unknown; params?: Record<string, unknown>; headers?: Record<string, string> },
+  ): Promise<Record<string, unknown>>;
+  quoteReferenceCheck(
+    itemsOrText: string | Record<string, unknown>[],
+    options?: { format?: QuoteFormat },
+  ): Promise<ReferenceCheckQuote>;
+  createReferenceCheckJob(options: ReferenceCheckJobOptions): Promise<ReferenceCheckJob>;
+  getReferenceCheckJob(jobId: string, options?: { outputFormat?: "json" }): Promise<ReferenceCheckJob>;
+  getReferenceCheckJob(jobId: string, options: { outputFormat: "csv" }): Promise<string>;
+  getToolCredits(): Promise<ToolCredits>;
 }
 
 export function buildMeshDesignUrl(

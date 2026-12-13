@@ -5,22 +5,31 @@ import { parseArgs } from "node:util";
 import {
   DEFAULT_BASE_URL,
   DEFAULT_TIMEOUT,
+  DEFAULT_TOOL_BASE_URL,
   JikeyanAPIError,
   JikeyanClient,
   JikeyanConnectionError,
   JikeyanError,
+  JikeyanToolKeyError,
   MESH_DESIGNS,
   MESH_LANGUAGES,
   buildMeshDesignUrl,
 } from "../index.mjs";
 
-const VERSION = "1.0.0";
+const VERSION = "1.3.0";
 
 const OPTIONS = {
   version: { type: "boolean", short: "V" },
   json: { type: "boolean" },
   "base-url": { type: "string" },
   timeout: { type: "string" },
+  "tool-api-key": { type: "string" },
+  "tool-base-url": { type: "string" },
+  text: { type: "string" },
+  format: { type: "string" },
+  "max-points": { type: "string" },
+  "idempotency-key": { type: "string" },
+  "confirm-spend": { type: "boolean" },
   limit: { type: "string" },
   year: { type: "string" },
   country: { type: "string" },
@@ -64,6 +73,57 @@ function integer(value, name, fallback) {
 
 function dump(payload) {
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+}
+
+async function readStdin() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function printQuote(payload) {
+  for (const name of [
+    "quote_id",
+    "total_rows",
+    "checkable_count",
+    "duplicate_count",
+    "insufficient_count",
+    "max_points",
+    "price_version",
+    "expires_at",
+  ]) {
+    if (payload[name] !== undefined) console.log(`${name}: ${payload[name]}`);
+  }
+}
+
+function printJobCreated(payload) {
+  for (const name of ["job_id", "status", "max_points", "frozen_points", "created_at"]) {
+    if (payload[name] !== undefined) console.log(`${name}: ${payload[name]}`);
+  }
+}
+
+function printJob(payload) {
+  for (const name of [
+    "job_id",
+    "status",
+    "total_rows",
+    "processed_rows",
+    "charged_points",
+    "released_points",
+    "frozen_points",
+    "created_at",
+    "updated_at",
+  ]) {
+    if (payload[name] !== undefined) console.log(`${name}: ${payload[name]}`);
+  }
+}
+
+function printCredits(payload) {
+  for (const name of ["available_points", "frozen_points", "free_trial_used"]) {
+    if (payload[name] !== undefined) console.log(`${name}: ${payload[name]}`);
+  }
+  const ledger = payload.ledger ?? [];
+  if (ledger.length > 0) console.log(`ledger_entries: ${ledger.length}`);
 }
 
 function printHealth(payload) {
@@ -163,6 +223,9 @@ async function main() {
   const client = new JikeyanClient({
     baseUrl: values["base-url"] ?? process.env.JIKEYAN_API_BASE ?? DEFAULT_BASE_URL,
     timeout: number(values.timeout, "timeout") ?? DEFAULT_TIMEOUT,
+    toolApiKey: values["tool-api-key"] ?? process.env.JIKEYAN_TOOL_API_KEY,
+    toolBaseUrl:
+      values["tool-base-url"] ?? process.env.JIKEYAN_TOOL_BASE_URL ?? DEFAULT_TOOL_BASE_URL,
   });
   const asJson = Boolean(values.json);
   const limit = integer(values.limit, "limit", 20);
@@ -273,6 +336,53 @@ async function main() {
       asJson ? dump(links) : console.log(links.url);
       return 0;
     }
+    case "ref-quote": {
+      let text = values.text ?? positionals[1];
+      if (!text) {
+        if (process.stdin.isTTY) throw new Error("ref-quote requires TEXT or piped stdin");
+        text = await readStdin();
+      }
+      if (!text.trim()) throw new Error("reference text is empty");
+      const payload = await client.quoteReferenceCheck(text, {
+        format: values.format ?? "auto",
+      });
+      asJson ? dump(payload) : printQuote(payload);
+      return 0;
+    }
+    case "ref-run": {
+      if (!values["confirm-spend"]) {
+        throw new Error("ref-run freezes credits; re-run with --confirm-spend to continue");
+      }
+      const quoteId = positionals[1];
+      if (!quoteId) throw new Error("ref-run requires a QUOTE_ID");
+      if (values["max-points"] === undefined) throw new Error("ref-run requires --max-points");
+      const payload = await client.createReferenceCheckJob({
+        quoteId,
+        maxPoints: integer(values["max-points"], "max-points", undefined),
+        idempotencyKey: values["idempotency-key"],
+      });
+      asJson ? dump(payload) : printJobCreated(payload);
+      return 0;
+    }
+    case "ref-job": {
+      const jobId = positionals[1];
+      if (!jobId) throw new Error("ref-job requires a JOB_ID");
+      const payload = await client.getReferenceCheckJob(jobId, {
+        outputFormat: values.format ?? "json",
+      });
+      if (typeof payload === "string") {
+        if (asJson) dump({ job_id: jobId, csv: payload });
+        else process.stdout.write(payload.endsWith("\n") ? payload : `${payload}\n`);
+      } else {
+        asJson ? dump(payload) : printJob(payload);
+      }
+      return 0;
+    }
+    case "ref-credits": {
+      const payload = await client.getToolCredits();
+      asJson ? dump(payload) : printCredits(payload);
+      return 0;
+    }
     default:
       throw new Error(`unknown command: ${command}`);
   }
@@ -283,10 +393,12 @@ main()
     process.exitCode = code;
   })
   .catch((error) => {
+    const invalidInput = error instanceof JikeyanToolKeyError;
     const known =
+      invalidInput ||
       error instanceof JikeyanAPIError ||
       error instanceof JikeyanConnectionError ||
       error instanceof JikeyanError;
     process.stderr.write(`jikeyan-api: ${error.message}\n`);
-    process.exitCode = known ? 1 : 2;
+    process.exitCode = invalidInput ? 2 : known ? 1 : 2;
   });

@@ -63,9 +63,10 @@ BANNED = [
     (r"\bjournal ranking\b", "journal ranking language"),
 ]
 
-JIKEYAN_URL_RE = re.compile(r"https?://(?:global\.)?jikeyan\.cn[^\s)>\"'\]]*")
+JIKEYAN_URL_RE = re.compile(r"https?://(?:(?:global|api)\.)?jikeyan\.cn[^\s)`>\"'\]]*")
 ALLOWED_PREFIXES = (
     "https://global.jikeyan.cn",
+    "https://api.jikeyan.cn",
     "https://jikeyan.cn",
 )
 ALLOWED_PATHS = (

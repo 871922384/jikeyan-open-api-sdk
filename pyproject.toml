@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jikeyan-open-api-sdk"
-version = "1.2.0"
-description = "Zero-dependency Python and TypeScript SDK/CLI for the Jikeyan zero-auth open research API: 750,000 OA papers, 30,956 MeSH descriptors, 30,956 × 10 design matrix, 27,063 OA journals and clinical calculators"
+version = "1.3.0"
+description = "Zero-dependency Python and TypeScript SDK/CLI for the Jikeyan open research API: 750,000 OA papers, 30,956 MeSH descriptors, 30,956 × 10 design matrix, 27,063 OA journals, clinical calculators and optional hosted reference-check tools"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -21,6 +21,8 @@ keywords = [
     "bibtex",
     "ris",
     "clinical research",
+    "reference check",
+    "citation verification",
     "rest api",
     "sdk",
 ]

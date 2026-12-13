@@ -1,24 +1,35 @@
-"""HTTP client for the Jikeyan zero-auth public research API.
+"""HTTP client for the Jikeyan open research API.
 
-Only the Python standard library is used. Every method maps one-to-one to an
-endpoint of ``https://global.jikeyan.cn/api/v1/``.
+Only the Python standard library is used. Public metadata and calculator
+methods are zero-auth and map one-to-one to endpoints of
+``https://global.jikeyan.cn/api/v1/``. The optional hosted reference-check
+methods use a separate origin (``https://api.jikeyan.cn`` by default) and a
+tool API key supplied by the caller.
 """
 
 from __future__ import annotations
 
 import gzip
 import json
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from typing import Any, Mapping
 
 DEFAULT_BASE_URL = "https://global.jikeyan.cn"
+DEFAULT_TOOL_BASE_URL = "https://api.jikeyan.cn"
 DEFAULT_TIMEOUT = 15.0
 USER_AGENT = (
-    "jikeyan-open-api-sdk/1.0.0 "
+    "jikeyan-open-api-sdk/1.3.0 "
     "(+https://github.com/871922384/jikeyan-open-api-sdk)"
 )
+
+TOOL_API_KEY_ENV = "JIKEYAN_TOOL_API_KEY"
+TOOL_BASE_URL_ENV = "JIKEYAN_TOOL_BASE_URL"
+QUOTE_FORMATS = ("auto", "text", "ris", "bibtex", "csv")
+TOOL_OUTPUT_FORMATS = ("json", "csv")
 
 MESH_SEARCH_LIMIT = 100
 SAMPLE_TYPES = ("two_means", "two_proportions", "schoenfeld")
@@ -50,6 +61,27 @@ class JikeyanAPIError(JikeyanError):
 
 class JikeyanConnectionError(JikeyanError):
     """The API could not be reached (DNS, TCP, TLS or timeout)."""
+
+
+class JikeyanToolKeyError(JikeyanError):
+    """A hosted tool call was attempted without a configured tool API key."""
+
+
+def _scrub(value: Any, secret: str) -> Any:
+    """Return ``value`` with every occurrence of ``secret`` replaced.
+
+    API keys must never reach a log, a ``repr`` or an error string, even when
+    an upstream service echoes the credential back in its body.
+    """
+    if not secret:
+        return value
+    if isinstance(value, str):
+        return value.replace(secret, "***")
+    if isinstance(value, dict):
+        return {key: _scrub(item, secret) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_scrub(item, secret) for item in value]
+    return value
 
 
 def _clean_params(params: Mapping[str, Any]) -> dict[str, str]:
@@ -108,6 +140,16 @@ def _validate_slug(slug: str) -> str:
     return value
 
 
+def _validate_identifier(value: Any, name: str) -> str:
+    text = str(value or "").strip()
+    if not text or len(text) > 128:
+        raise ValueError(f"{name} must be a non-empty identifier")
+    for char in text:
+        if not (char.isalnum() or char in "-_"):
+            raise ValueError(f"{name} may contain only letters, digits, hyphens and underscores")
+    return text
+
+
 def _require(params: Mapping[str, Any], names: tuple[str, ...]) -> None:
     missing = [name for name in names if params.get(name) is None]
     if missing:
@@ -125,6 +167,11 @@ class JikeyanClient:
         Per-request timeout in seconds.
     user_agent:
         HTTP User-Agent. The default identifies this SDK.
+    tool_api_key:
+        Optional key for the hosted reference-check tools. When omitted the
+        ``JIKEYAN_TOOL_API_KEY`` environment variable is used.
+    tool_base_url:
+        Origin of the hosted tool service. The trailing slash is optional.
     """
 
     def __init__(
@@ -132,14 +179,33 @@ class JikeyanClient:
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = DEFAULT_TIMEOUT,
         user_agent: str = USER_AGENT,
+        tool_api_key: str | None = None,
+        tool_base_url: str | None = None,
     ) -> None:
         if not base_url.startswith(("http://", "https://")):
             raise ValueError("base_url must start with http:// or https://")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
+        tool_origin = (tool_base_url or os.environ.get(TOOL_BASE_URL_ENV) or DEFAULT_TOOL_BASE_URL).strip()
+        if not tool_origin.startswith(("http://", "https://")):
+            raise ValueError("tool_base_url must start with http:// or https://")
         self.base_url = base_url.rstrip("/")
         self.timeout = float(timeout)
         self.user_agent = user_agent
+        self.tool_base_url = tool_origin.rstrip("/")
+        self._tool_api_key = (tool_api_key or os.environ.get(TOOL_API_KEY_ENV) or "").strip()
+
+    def __repr__(self) -> str:
+        return (
+            f"JikeyanClient(base_url={self.base_url!r}, "
+            f"tool_base_url={self.tool_base_url!r}, "
+            f"tool_key_configured={self.has_tool_api_key})"
+        )
+
+    @property
+    def has_tool_api_key(self) -> bool:
+        """Whether a hosted tool API key is configured (never the key itself)."""
+        return bool(self._tool_api_key)
 
     # ------------------------------------------------------------------ #
     # Transport
@@ -205,6 +271,112 @@ class JikeyanClient:
         except json.JSONDecodeError as exc:
             raise JikeyanAPIError(
                 None, "response is not valid JSON", path=path, payload=body
+            ) from exc
+        if not isinstance(payload, dict):
+            raise JikeyanAPIError(
+                None, "response JSON is not an object", path=path, payload=payload
+            )
+        return payload
+
+    # ------------------------------------------------------------------ #
+    # Hosted tool transport
+    # ------------------------------------------------------------------ #
+    def _tool_headers(
+        self, extra: Mapping[str, str] | None = None
+    ) -> dict[str, str]:
+        key = self._tool_api_key
+        if not key:
+            raise JikeyanToolKeyError(
+                "a hosted tool API key is required; pass tool_api_key=... or set "
+                f"{TOOL_API_KEY_ENV}. The zero-auth read methods need no key."
+            )
+        headers = {
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip",
+            "Authorization": f"Bearer {key}",
+            "User-Agent": self.user_agent,
+        }
+        headers.update(extra or {})
+        return headers
+
+    def _tool_request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: Mapping[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+        accept: str = "application/json",
+    ) -> str:
+        query = _clean_params(params or {})
+        url = self.tool_base_url + path
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
+        request_headers = self._tool_headers(headers)
+        request_headers["Accept"] = accept
+        data: bytes | None = None
+        if body is not None:
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            request_headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(
+            url, data=data, headers=request_headers, method=method
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read()
+                if (
+                    (response.headers.get("Content-Encoding") or "").lower() == "gzip"
+                    or raw[:2] == b"\x1f\x8b"
+                ):
+                    raw = gzip.decompress(raw)
+                charset = response.headers.get_content_charset() or "utf-8"
+                return raw.decode(charset, "replace")
+        except urllib.error.HTTPError as exc:
+            body_text = exc.read().decode("utf-8", "replace")
+            payload: Any = None
+            try:
+                payload = json.loads(body_text)
+            except json.JSONDecodeError:
+                payload = None
+            if isinstance(payload, dict):
+                message = str(
+                    payload.get("error") or payload.get("message") or body_text[:300]
+                )
+            else:
+                message = body_text[:300] or exc.reason
+            raise JikeyanAPIError(
+                exc.code,
+                _scrub(message, self._tool_api_key),
+                path=path,
+                payload=_scrub(payload, self._tool_api_key),
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise JikeyanConnectionError(
+                f"cannot reach {self.tool_base_url}: {_scrub(str(exc.reason), self._tool_api_key)}"
+            ) from exc
+        except TimeoutError as exc:
+            raise JikeyanConnectionError(
+                f"request to {self.tool_base_url} timed out after {self.timeout:g}s"
+            ) from exc
+
+    def _tool_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: Mapping[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        text = self._tool_request(
+            method, path, body=body, params=params, headers=headers
+        )
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise JikeyanAPIError(
+                None, "response is not valid JSON", path=path, payload=text[:300]
             ) from exc
         if not isinstance(payload, dict):
             raise JikeyanAPIError(
@@ -353,3 +525,89 @@ class JikeyanClient:
         if values["ci_low"] > values["ci_high"]:
             raise ValueError("ci_low must be <= ci_high")
         return self._get_json("/api/v1/calculators/grade-risk", values)
+
+    # ------------------------------------------------------------------ #
+    # Hosted reference-check tools (optional tool API key)
+    # ------------------------------------------------------------------ #
+    def quote_reference_check(
+        self, items_or_text: Any, format: str = "auto"
+    ) -> dict[str, Any]:
+        """Parse and deduplicate a bibliography for a free, non-binding quote.
+
+        ``items_or_text`` is either the raw pasted bibliography (string) or a
+        sequence of mapping rows. ``format`` is ``auto``, ``text``, ``ris``,
+        ``bibtex`` or ``csv``. No points are spent by this call.
+        """
+        fmt = str(format or "auto").strip().lower()
+        if fmt not in QUOTE_FORMATS:
+            raise ValueError("format must be one of: " + ", ".join(QUOTE_FORMATS))
+        body: dict[str, Any] = {"format": fmt}
+        if isinstance(items_or_text, str):
+            text = items_or_text.strip()
+            if not text:
+                raise ValueError("reference text is required")
+            body["text"] = text
+        elif isinstance(items_or_text, (list, tuple)):
+            if not items_or_text:
+                raise ValueError("at least one reference item is required")
+            items: list[dict[str, Any]] = []
+            for index, item in enumerate(items_or_text):
+                if not isinstance(item, Mapping):
+                    raise ValueError(f"reference item {index} must be an object")
+                items.append(dict(item))
+            body["items"] = items
+        else:
+            raise ValueError("items_or_text must be a string or a sequence of items")
+        return self._tool_json(
+            "POST", "/api/v1/tools/reference-check/quotes", body=body
+        )
+
+    def create_reference_check_job(
+        self,
+        quote_id: str,
+        max_points: int,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Freeze ``max_points`` and start a hosted reference-check job.
+
+        When ``idempotency_key`` is omitted a random UUID is generated so that
+        a retried call cannot create a second job. The call spends credits:
+        only invoke it after an explicit user confirmation.
+        """
+        quote = _validate_identifier(quote_id, "quote_id")
+        points = _as_int(max_points, "max_points", minimum=1)
+        key = str(idempotency_key or "").strip() or str(uuid.uuid4())
+        if len(key) > 200 or any(char.isspace() for char in key):
+            raise ValueError("idempotency_key must be 1-200 characters without spaces")
+        return self._tool_json(
+            "POST",
+            "/api/v1/tools/reference-check/jobs",
+            body={"quote_id": quote, "max_points": points},
+            headers={"Idempotency-Key": key},
+        )
+
+    def get_reference_check_job(
+        self, job_id: str, output_format: str = "json"
+    ) -> dict[str, Any] | str:
+        """Read a job's progress and item-by-item evidence for free.
+
+        ``output_format`` is ``json`` (default, returns a dict) or ``csv``
+        (returns the raw CSV text). Repeated reads never spend credits.
+        """
+        job = _validate_identifier(job_id, "job_id")
+        fmt = str(output_format or "json").strip().lower()
+        if fmt not in TOOL_OUTPUT_FORMATS:
+            raise ValueError("output_format must be json or csv")
+        path = f"/api/v1/tools/jobs/{urllib.parse.quote(job, safe='')}"
+        if fmt == "csv":
+            return self._tool_request(
+                "GET",
+                path,
+                params={"format": "csv"},
+                accept="text/csv, text/plain;q=0.9",
+            )
+        return self._tool_json("GET", path, params={"format": "json"})
+
+    def get_tool_credits(self) -> dict[str, Any]:
+        """Return available and frozen points plus recent ledger entries."""
+        return self._tool_json("GET", "/api/v1/tools/credits")

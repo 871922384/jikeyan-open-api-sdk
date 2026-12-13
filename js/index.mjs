@@ -1,13 +1,19 @@
 /**
- * Zero-dependency ESM client for the Jikeyan zero-auth public research API.
+ * Zero-dependency ESM client for the Jikeyan open research API.
  * Requires Node.js 20 or newer (native fetch).
  */
 
 export const DEFAULT_BASE_URL = "https://global.jikeyan.cn";
+export const DEFAULT_TOOL_BASE_URL = "https://api.jikeyan.cn";
 export const DEFAULT_SHIFT_BASE_URL = "https://jipaiban.junshian.cn";
 export const DEFAULT_TIMEOUT = 15000;
 export const USER_AGENT =
-  "jikeyan-open-api-sdk/1.2.0 (+https://github.com/871922384/jikeyan-open-api-sdk)";
+  "jikeyan-open-api-sdk/1.3.0 (+https://github.com/871922384/jikeyan-open-api-sdk)";
+
+export const TOOL_API_KEY_ENV = "JIKEYAN_TOOL_API_KEY";
+export const TOOL_BASE_URL_ENV = "JIKEYAN_TOOL_BASE_URL";
+export const QUOTE_FORMATS = Object.freeze(["auto", "text", "ris", "bibtex", "csv"]);
+export const TOOL_OUTPUT_FORMATS = Object.freeze(["json", "csv"]);
 
 export const MESH_LANGUAGES = Object.freeze(["zh", "en", "ja", "es", "de", "ko", "fr", "pt"]);
 
@@ -84,6 +90,26 @@ export class JikeyanConnectionError extends JikeyanError {
   }
 }
 
+export class JikeyanToolKeyError extends JikeyanError {
+  constructor(message) {
+    super(message);
+    this.name = "JikeyanToolKeyError";
+  }
+}
+
+/** Replace every occurrence of a secret so it can never reach logs or errors. */
+export function scrubSecret(value, secret) {
+  if (!secret) return value;
+  if (typeof value === "string") return value.split(secret).join("***");
+  if (Array.isArray(value)) return value.map((item) => scrubSecret(item, secret));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key] = scrubSecret(item, secret);
+    return out;
+  }
+  return value;
+}
+
 function cleanParams(params) {
   const out = {};
   for (const [key, value] of Object.entries(params ?? {})) {
@@ -130,8 +156,10 @@ function requireFields(params, names) {
 }
 
 export class JikeyanClient {
+  #toolApiKey;
+
   /**
-   * @param {{baseUrl?: string, timeout?: number, userAgent?: string, fetchImpl?: typeof fetch}} [options]
+   * @param {{baseUrl?: string, timeout?: number, userAgent?: string, fetchImpl?: typeof fetch, toolApiKey?: string, toolBaseUrl?: string}} [options]
    */
   constructor(options = {}) {
     const {
@@ -139,18 +167,34 @@ export class JikeyanClient {
       timeout = DEFAULT_TIMEOUT,
       userAgent = USER_AGENT,
       fetchImpl = globalThis.fetch,
+      toolApiKey = process.env[TOOL_API_KEY_ENV],
+      toolBaseUrl = process.env[TOOL_BASE_URL_ENV] ?? DEFAULT_TOOL_BASE_URL,
     } = options;
     if (!/^https?:\/\//.test(baseUrl)) {
       throw new Error("baseUrl must start with http:// or https://");
+    }
+    if (!/^https?:\/\//.test(toolBaseUrl)) {
+      throw new Error("toolBaseUrl must start with http:// or https://");
     }
     if (!(timeout > 0)) throw new Error("timeout must be positive");
     if (typeof fetchImpl !== "function") {
       throw new JikeyanError("global fetch is unavailable; pass options.fetchImpl");
     }
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.toolBaseUrl = toolBaseUrl.replace(/\/+$/, "");
     this.timeout = Number(timeout);
     this.userAgent = userAgent;
     this.fetchImpl = fetchImpl;
+    this.#toolApiKey = String(toolApiKey ?? "").trim();
+  }
+
+  /** Whether a hosted tool API key is configured (never the key itself). */
+  get toolKeyConfigured() {
+    return this.#toolApiKey.length > 0;
+  }
+
+  toString() {
+    return `JikeyanClient(baseUrl=${this.baseUrl}, toolBaseUrl=${this.toolBaseUrl}, toolKeyConfigured=${this.toolKeyConfigured})`;
   }
 
   async request(path, params = {}, { accept = "application/json" } = {}) {
@@ -297,6 +341,146 @@ export class JikeyanClient {
     values.acr = checkNumber(params.acr, "acr", 0.000001, 0.999999);
     if (values.ci_low > values.ci_high) throw new Error("ci_low must be <= ci_high");
     return this.requestJson("/api/v1/calculators/grade-risk", values);
+  }
+
+  #toolHeaders(extra = {}) {
+    const key = this.#toolApiKey;
+    if (!key) {
+      throw new JikeyanToolKeyError(
+        "a hosted tool API key is required; pass options.toolApiKey or set " +
+          `${TOOL_API_KEY_ENV}. The zero-auth read methods need no key.`,
+      );
+    }
+    return {
+      Accept: "application/json",
+      Authorization: `Bearer ${key}`,
+      "User-Agent": this.userAgent,
+      ...extra,
+    };
+  }
+
+  async toolRequest(
+    method,
+    path,
+    { body, params = {}, headers = {}, accept = "application/json" } = {},
+  ) {
+    const url = new URL(this.toolBaseUrl + path);
+    for (const [key, value] of Object.entries(cleanParams(params))) {
+      url.searchParams.set(key, value);
+    }
+    const requestHeaders = this.#toolHeaders(headers);
+    requestHeaders.Accept = accept;
+    const init = { method, headers: requestHeaders, signal: AbortSignal.timeout(this.timeout) };
+    if (body !== undefined) {
+      init.body = JSON.stringify(body);
+      requestHeaders["Content-Type"] = "application/json";
+    }
+    let response;
+    try {
+      response = await this.fetchImpl(url, init);
+    } catch (error) {
+      throw new JikeyanConnectionError(
+        `cannot reach ${this.toolBaseUrl}: ${scrubSecret(String(error.message), this.#toolApiKey)}`,
+      );
+    }
+    const text = await response.text();
+    if (!response.ok) {
+      let payload = null;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = null;
+      }
+      const message =
+        payload && typeof payload === "object"
+          ? String(payload.error ?? payload.message ?? text.slice(0, 300))
+          : text.slice(0, 300) || response.statusText;
+      throw new JikeyanAPIError(response.status, scrubSecret(message, this.#toolApiKey), {
+        path,
+        payload: scrubSecret(payload, this.#toolApiKey),
+      });
+    }
+    return text;
+  }
+
+  async toolRequestJson(method, path, options = {}) {
+    const text = await this.toolRequest(method, path, options);
+    let payload;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new JikeyanAPIError(null, "response is not valid JSON", {
+        path,
+        payload: text.slice(0, 300),
+      });
+    }
+    if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new JikeyanAPIError(null, "response JSON is not an object", { path, payload });
+    }
+    return payload;
+  }
+
+  quoteReferenceCheck(itemsOrText, { format = "auto" } = {}) {
+    const value = String(format ?? "auto").trim().toLowerCase();
+    if (!QUOTE_FORMATS.includes(value)) {
+      throw new Error(`format must be one of: ${QUOTE_FORMATS.join(", ")}`);
+    }
+    const body = { format: value };
+    if (typeof itemsOrText === "string") {
+      const text = itemsOrText.trim();
+      if (!text) throw new Error("reference text is required");
+      body.text = text;
+    } else if (Array.isArray(itemsOrText)) {
+      if (itemsOrText.length === 0) throw new Error("at least one reference item is required");
+      body.items = itemsOrText.map((item, index) => {
+        if (item === null || typeof item !== "object" || Array.isArray(item)) {
+          throw new Error(`reference item ${index} must be an object`);
+        }
+        return { ...item };
+      });
+    } else {
+      throw new Error("itemsOrText must be a string or an array of items");
+    }
+    return this.toolRequestJson("POST", "/api/v1/tools/reference-check/quotes", { body });
+  }
+
+  createReferenceCheckJob({ quoteId, maxPoints, idempotencyKey } = {}) {
+    const quote = String(quoteId ?? "").trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(quote)) {
+      throw new Error("quoteId must be a non-empty identifier");
+    }
+    const points = checkInteger(maxPoints, "maxPoints", 1);
+    const key = String(idempotencyKey ?? "").trim() || crypto.randomUUID();
+    if (key.length > 200 || /\s/.test(key)) {
+      throw new Error("idempotencyKey must be 1-200 characters without spaces");
+    }
+    return this.toolRequestJson("POST", "/api/v1/tools/reference-check/jobs", {
+      body: { quote_id: quote, max_points: points },
+      headers: { "Idempotency-Key": key },
+    });
+  }
+
+  getReferenceCheckJob(jobId, { outputFormat = "json" } = {}) {
+    const job = String(jobId ?? "").trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(job)) {
+      throw new Error("jobId must be a non-empty identifier");
+    }
+    const format = String(outputFormat ?? "json").trim().toLowerCase();
+    if (!TOOL_OUTPUT_FORMATS.includes(format)) {
+      throw new Error("outputFormat must be json or csv");
+    }
+    const path = `/api/v1/tools/jobs/${encodeURIComponent(job)}`;
+    if (format === "csv") {
+      return this.toolRequest("GET", path, {
+        params: { format: "csv" },
+        accept: "text/csv, text/plain;q=0.9",
+      });
+    }
+    return this.toolRequestJson("GET", path, { params: { format: "json" } });
+  }
+
+  getToolCredits() {
+    return this.toolRequestJson("GET", "/api/v1/tools/credits");
   }
 }
 

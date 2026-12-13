@@ -48,17 +48,102 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def _record(self):
         parsed = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(parsed.path)
         query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+        body = None
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            raw = self.rfile.read(length)
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                body = raw.decode("utf-8", "replace")
         state: MockState = self.server.state  # type: ignore[attr-defined]
         state.last = {
+            "method": self.command,
             "path": path,
             "query": query,
+            "body": body,
             "headers": {key.lower(): value for key, value in self.headers.items()},
         }
         state.calls.append(state.last)
+        return path, query, state
+
+    def _tool_key(self) -> str | None:
+        """Return the presented bearer token, or 401 when it is missing/bad."""
+        authorization = self.headers.get("Authorization") or ""
+        if not authorization.startswith("Bearer "):
+            self._send(401, {"error": "missing tool key"})
+            return None
+        key = authorization[len("Bearer ") :]
+        if key == "revoke-me":
+            self._send(401, {"error": f"invalid tool key: {key}"})
+            return None
+        return key
+
+    def do_GET(self) -> None:  # noqa: N802
+        path, query, state = self._record()
+
+        if path == "/api/v1/tools/credits":
+            if self._tool_key() is None:
+                return
+            self._send(
+                200,
+                {
+                    "available_points": 56,
+                    "frozen_points": 46,
+                    "free_trial_used": True,
+                    "keys": [
+                        {"key_name": "default", "jobs": 1, "charged_points": 44}
+                    ],
+                    "ledger": [
+                        {"entry_type": "grant", "points": 100},
+                        {"entry_type": "settle", "points": -44},
+                    ],
+                },
+            )
+            return
+
+        if path.startswith("/api/v1/tools/jobs/"):
+            if self._tool_key() is None:
+                return
+            job_id = path[len("/api/v1/tools/jobs/") :]
+            if job_id == "missing":
+                self._send(404, {"error": "job not found"})
+                return
+            if job_id == "other-account":
+                self._send(403, {"error": "job belongs to another account"})
+                return
+            if query.get("format", ["json"])[0] == "csv":
+                self._send(
+                    200,
+                    "row,status,verdict,charged_points\n"
+                    "1,verified,match,1\n"
+                    "2,conflict_detected,evidence_conflict,1\n",
+                    "text/csv; charset=utf-8",
+                )
+                return
+            self._send(
+                200,
+                {
+                    "job_id": job_id,
+                    "status": "completed",
+                    "total_rows": 4,
+                    "processed_rows": 4,
+                    "charged_points": 2,
+                    "released_points": 2,
+                    "frozen_points": 0,
+                    "items": [
+                        {"row": 1, "status": "verified", "charged_points": 1},
+                        {"row": 2, "status": "conflict_detected", "charged_points": 1},
+                        {"row": 3, "status": "not_found", "charged_points": 0},
+                        {"row": 4, "status": "upstream_timeout", "charged_points": 0},
+                    ],
+                },
+            )
+            return
 
         if path == "/api/v1/health":
             self._send(
@@ -274,6 +359,79 @@ class _Handler(BaseHTTPRequestHandler):
                     "nnt_ci_high": 129.54,
                     "direction": "benefit",
                     "formula": "mock formula",
+                },
+            )
+            return
+
+        self._send(404, {"error": "unknown endpoint", "path": path})
+
+    def do_POST(self) -> None:  # noqa: N802
+        path, query, state = self._record()
+        body = state.last.get("body") if state.last else None
+        if not isinstance(body, dict):
+            self._send(400, {"error": "request body must be a JSON object"})
+            return
+
+        if path == "/api/v1/tools/reference-check/quotes":
+            if self._tool_key() is None:
+                return
+            text = body.get("text")
+            items = body.get("items")
+            if isinstance(text, str):
+                rows = [line for line in text.splitlines() if line.strip()]
+            elif isinstance(items, list):
+                rows = items
+            else:
+                self._send(400, {"error": "text or items is required"})
+                return
+            total = len(rows)
+            checkable = max(0, total - 2)
+            self._send(
+                200,
+                {
+                    "quote_id": "quote_0001",
+                    "total_rows": total,
+                    "checkable_count": checkable,
+                    "duplicate_count": min(2, total),
+                    "insufficient_count": min(2, total),
+                    "max_points": checkable,
+                    "price_version": "2026-12-13",
+                    "expires_at": "2026-12-13T12:00:00Z",
+                },
+            )
+            return
+
+        if path == "/api/v1/tools/reference-check/jobs":
+            if self._tool_key() is None:
+                return
+            if not self.headers.get("Idempotency-Key"):
+                self._send(400, {"error": "Idempotency-Key header is required"})
+                return
+            quote_id = body.get("quote_id")
+            max_points = body.get("max_points")
+            if not isinstance(quote_id, str) or not quote_id:
+                self._send(400, {"error": "quote_id is required"})
+                return
+            if not isinstance(max_points, int) or isinstance(max_points, bool):
+                self._send(400, {"error": "max_points must be an integer"})
+                return
+            if quote_id == "expired":
+                self._send(410, {"error": "quote expired"})
+                return
+            if quote_id == "foreign":
+                self._send(403, {"error": "quote belongs to another account"})
+                return
+            if quote_id == "poor":
+                self._send(402, {"error": "insufficient points"})
+                return
+            self._send(
+                202,
+                {
+                    "job_id": "job_0001",
+                    "quote_id": quote_id,
+                    "status": "queued",
+                    "max_points": max_points,
+                    "frozen_points": max_points,
                 },
             )
             return
